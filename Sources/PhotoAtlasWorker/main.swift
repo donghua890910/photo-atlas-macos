@@ -5,6 +5,19 @@ import AtlasCore
 struct PhotoAtlasWorker {
     static func main() async {
         let args = CommandLine.arguments
+        if args.count == 2 && args[1] == "--recognize" {
+            do {
+                let stdin = FileHandle.standardInput
+                var input = Data()
+                while let chunk = try stdin.read(upToCount: 65_536), !chunk.isEmpty {
+                    input.append(chunk)
+                    guard input.count <= 8_000_000 else { exit(2) }
+                }
+                let result = try await VisionRecognition.analyze(image: input)
+                try FileHandle.standardOutput.write(contentsOf: JSONEncoder().encode(result))
+                exit(0)
+            } catch { exit(1) }
+        }
         if args.count == 2 && args[1] == "--ocr" {
             let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Recognize text in a user-requested photo scan")
             defer { ProcessInfo.processInfo.endActivity(activity) }

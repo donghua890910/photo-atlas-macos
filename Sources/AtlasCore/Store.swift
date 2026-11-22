@@ -13,6 +13,7 @@ public struct CachedResult: Sendable {
     public let category: String?
     public let origin: String
     public let writeState: WriteState
+    public var needsRecognitionReview: Bool { category == VisionRecognition.reviewCategory }
 }
 
 public struct MetadataSnapshot {
@@ -67,13 +68,21 @@ public struct ScanProgress: Sendable {
     public let running: Int
     public let done: Int
     public let skipped: Int
+    public let unclassified: Int
+    public let retriedPending: Int
     public let pendingIndex: Int
     public let runningIndex: Int
     public let indexed: Int
     public let pendingWrites: Int
     public let runningWrites: Int
     public let uncertainWrites: Int
-    public var outstanding: Int { pending + running + pendingIndex + runningIndex + pendingWrites + runningWrites }
+    public let verifiedWrites: Int
+    public let located: Int
+    public let locationsWithoutAddress: Int
+    public let pendingLocationWrites: Int
+    public var pendingLocations: Int { pendingIndex }
+    public var runningLocations: Int { runningIndex }
+    public var outstanding: Int { pending + running + pendingIndex + runningIndex + pendingWrites + runningWrites + pendingLocationWrites }
 }
 
 public struct LegacyRecord {
@@ -351,7 +360,14 @@ public final class Store {
                 COMMIT;
                 """)
             }
-            try execute("CREATE INDEX IF NOT EXISTS tasks_ready_fair ON tasks(state, priority DESC, attempts, id)")
+            try execute("""
+                CREATE TABLE IF NOT EXISTS automatic_location_writes(
+                    asset_id TEXT PRIMARY KEY NOT NULL, completed INTEGER NOT NULL DEFAULT 0, operation_id TEXT
+                );
+                CREATE INDEX IF NOT EXISTS automatic_location_pending ON automatic_location_writes(completed);
+                CREATE INDEX IF NOT EXISTS location_candidates_status ON location_candidates(status);
+                CREATE INDEX IF NOT EXISTS tasks_ready_fair ON tasks(state, priority DESC, attempts, id);
+                """)
             try execute("CREATE INDEX IF NOT EXISTS tasks_ready_by_kind ON tasks(kind, state, priority DESC, attempts, id)")
         } catch {
             sqlite3_close(db)
@@ -396,7 +412,21 @@ public final class Store {
         if let category { try bind(category, to: stmt, at: 6) }
         else if sqlite3_bind_null(stmt, 6) != SQLITE_OK { throw dbError() }
         try bind(origin, to: stmt, at: 7)
-        try stepDone(stmt)
+        if category == VisionRecognition.reviewCategory {
+            // Earlier builds use the same database and only look at the request table.
+            try execute("SAVEPOINT cache_review")
+            do {
+                try stepDone(stmt)
+                try removeAutomaticWrite(assetID: assetID)
+                try execute("RELEASE cache_review")
+            } catch {
+                try? execute("ROLLBACK TO cache_review")
+                try? execute("RELEASE cache_review")
+                throw error
+            }
+        } else {
+            try stepDone(stmt)
+        }
     }
 
     /// Cancels only unstarted operations and records the manual decision in one transaction.
@@ -586,13 +616,16 @@ public final class Store {
     }
 
     /// A single-photo approval or an automatic scan request schedules one write.
-    public func approveWrite(assetID: String, description: String, keywords: [String], automatic: Bool = false) throws {
+    public func approveWrite(assetID: String, description: String, keywords: [String], automatic: Bool = false,
+                             currentLocation: LocationCandidates? = nil, useCachedLocation: Bool = true) throws {
         try execute("BEGIN IMMEDIATE")
         do {
             if automatic {
                 guard try scanEnabled(), try automaticWriteCandidate(assetID: assetID) == assetID else {
                     throw StoreError.invalidTransition
                 }
+                if let currentLocation { try recordLocationCandidates(assetID: assetID, value: currentLocation) }
+                if currentLocation != nil || useCachedLocation { try mergeLocationIntoApprovedWrite(assetID: assetID) }
             }
             if let previous = try snapshot(assetID: assetID) {
                 guard previous.description == description && previous.keywords == keywords else { throw StoreError.invalidTransition }
@@ -713,6 +746,7 @@ public final class Store {
     private static let readyAutomaticWrites = """
         FROM automatic_writes a JOIN results r ON r.asset_id=a.asset_id
         WHERE r.write_state='pending' AND r.origin NOT LIKE 'legacy:%'
+        AND r.category IS NOT '\(VisionRecognition.reviewCategory)'
         AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.asset_id=a.asset_id AND t.kind='write')
         AND NOT EXISTS (SELECT 1 FROM write_snapshots s WHERE s.asset_id=a.asset_id)
         AND NOT EXISTS (SELECT 1 FROM people_operations p WHERE p.asset_id=a.asset_id
@@ -720,12 +754,11 @@ public final class Store {
         """
 
     private func automaticWriteCandidate(assetID: String? = nil, skipping: Set<String> = []) throws -> String? {
-        let stmt = try prepare("SELECT a.asset_id \(Self.readyAutomaticWrites) AND (? IS NULL OR a.asset_id=?) ORDER BY a.rowid")
+        let filter = assetID == nil ? "" : "AND a.asset_id=?"
+        let limit = skipping.isEmpty ? "LIMIT 1" : ""
+        let stmt = try prepare("SELECT a.asset_id \(Self.readyAutomaticWrites) \(filter) ORDER BY a.rowid \(limit)")
         defer { sqlite3_finalize(stmt) }
-        if let assetID {
-            try bind(assetID, to: stmt, at: 1)
-            try bind(assetID, to: stmt, at: 2)
-        }
+        if let assetID { try bind(assetID, to: stmt, at: 1) }
         while true {
             let code = sqlite3_step(stmt)
             if code == SQLITE_DONE { return nil }
@@ -747,17 +780,148 @@ public final class Store {
         return try automaticWriteCandidate(skipping: skipping)
     }
 
+    public func enqueueCachedLocationWrites() throws {
+        try execute("""
+            INSERT OR IGNORE INTO automatic_location_writes(asset_id)
+            SELECT asset_id FROM location_candidates WHERE status='local_address'
+            """)
+    }
+
+    func enqueueMissingLocationLookups() throws {
+        try execute("""
+            INSERT OR IGNORE INTO tasks(asset_id,kind,state,priority)
+            SELECT asset_id,'gps','pending',20 FROM tasks WHERE kind='ai';
+            INSERT OR IGNORE INTO tasks(asset_id,kind,state,priority)
+            SELECT asset_id,'gps','pending',20 FROM results WHERE origin NOT LIKE 'legacy:%';
+            """)
+    }
+
+    private static let readyAutomaticLocationWrites = """
+        FROM automatic_location_writes a JOIN results r ON r.asset_id=a.asset_id
+        JOIN location_candidates l ON l.asset_id=a.asset_id AND l.status='local_address'
+        WHERE a.completed=0 AND r.write_state='verified' AND r.origin NOT LIKE 'legacy:%'
+        AND NOT EXISTS (SELECT 1 FROM privacy_decisions p WHERE p.asset_id=a.asset_id)
+        AND NOT EXISTS (SELECT 1 FROM write_receipts wr WHERE wr.asset_id=a.asset_id AND wr.status<>'ready')
+        AND NOT EXISTS (SELECT 1 FROM people_operations o WHERE o.asset_id=a.asset_id AND
+            (o.state IN ('prepared','writing','needs_verification','undoing','undo_uncertain')
+                OR (o.source='location' AND o.state IN ('verified','undone'))))
+        """
+
+    func nextAutomaticLocationWrite(skipping: Set<String> = []) throws -> String? {
+        guard try scanEnabled() else { return nil }
+        let limit = skipping.isEmpty ? "LIMIT 1" : ""
+        let stmt = try prepare("SELECT a.asset_id \(Self.readyAutomaticLocationWrites) ORDER BY a.rowid \(limit)")
+        defer { sqlite3_finalize(stmt) }
+        while true {
+            let code = sqlite3_step(stmt)
+            if code == SQLITE_DONE { return nil }
+            guard code == SQLITE_ROW, let text = sqlite3_column_text(stmt, 0) else { throw dbError() }
+            let id = String(cString: text)
+            if !skipping.contains(id) { return id }
+        }
+    }
+
+    func hasPendingAutomaticLocationWrites() throws -> Bool {
+        try scalarInt("SELECT EXISTS(SELECT 1 \(Self.readyAutomaticLocationWrites))") != 0
+    }
+
+    func hasPendingPhotoWrites() throws -> Bool {
+        if try outstanding(kind: .write) > 0 { return true }
+        return try scalarInt("SELECT EXISTS(SELECT 1 \(Self.readyAutomaticWrites))") != 0
+    }
+
+    func hasRunningTasks() throws -> Bool {
+        try scalarInt("SELECT EXISTS(SELECT 1 FROM tasks WHERE state='running')") != 0
+    }
+
+    func recoverAutomaticLocationWrites() throws {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            try execute("""
+                UPDATE people_operations SET state='needs_verification'
+                WHERE state='writing' AND id IN (SELECT operation_id FROM automatic_location_writes);
+                DELETE FROM people_operations WHERE state='prepared'
+                AND id IN (SELECT operation_id FROM automatic_location_writes);
+                UPDATE automatic_location_writes SET completed=0,operation_id=NULL
+                WHERE operation_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM people_operations WHERE id=operation_id);
+                """)
+            try execute("COMMIT")
+        } catch { try? execute("ROLLBACK"); throw error }
+    }
+
+    func uncertainAutomaticLocationOperationIDs() throws -> [String] {
+        let stmt = try prepare("""
+            SELECT o.id FROM automatic_location_writes a
+            JOIN people_operations o ON o.id=a.operation_id WHERE o.state='needs_verification' ORDER BY a.rowid
+            """)
+        defer { sqlite3_finalize(stmt) }
+        var ids: [String] = []
+        while true {
+            let step = sqlite3_step(stmt)
+            if step == SQLITE_DONE { return ids }
+            guard step == SQLITE_ROW, let id = sqlite3_column_text(stmt, 0) else { throw dbError() }
+            ids.append(String(cString: id))
+        }
+    }
+
+    private func finishAutomaticLocationWrite(assetID: String, operationID: String? = nil) throws {
+        let stmt = try prepare("""
+            INSERT INTO automatic_location_writes(asset_id,completed,operation_id) VALUES(?,1,?)
+            ON CONFLICT(asset_id) DO UPDATE SET completed=1,operation_id=excluded.operation_id
+            """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(assetID, to: stmt, at: 1)
+        if let operationID { try bind(operationID, to: stmt, at: 2) }
+        try stepDone(stmt)
+    }
+
+    private func mergeLocationIntoApprovedWrite(assetID: String) throws {
+        guard let candidate = try locationCandidates(assetID: assetID), candidate.status == .localAddress,
+              let result = try result(assetID: assetID) else { return }
+        let previous = try latestLocationOperation(assetID: assetID)?.state
+        guard previous != "verified", previous != "undone" else { return }
+        let plan = PersonKeywords.plan(existing: result.keywords, names: candidate.keywords)
+        if !plan.additions.isEmpty {
+            let stmt = try prepare("UPDATE results SET keywords=? WHERE asset_id=?")
+            defer { sqlite3_finalize(stmt) }
+            try bind(String(decoding: try JSONEncoder().encode(plan.merged), as: UTF8.self), to: stmt, at: 1)
+            try bind(assetID, to: stmt, at: 2)
+            try stepDone(stmt)
+        }
+        try finishAutomaticLocationWrite(assetID: assetID)
+    }
+
     public func scanProgress() throws -> ScanProgress {
-        let stmt = try prepare("SELECT coalesce(sum(state='pending'),0),coalesce(sum(state='running'),0),coalesce(sum(state='done'),0),coalesce(sum(state='no_local_preview'),0) FROM tasks WHERE kind='ai'")
+        let stmt = try prepare("""
+            SELECT coalesce(sum(state='pending'),0),coalesce(sum(state='running'),0),
+                   coalesce(sum(state='done'),0),coalesce(sum(state='no_local_preview'),0),
+                   coalesce(sum(state='pending' AND next_attempt>0),0)
+            FROM tasks WHERE kind='ai'
+            """)
         defer { sqlite3_finalize(stmt) }
         guard sqlite3_step(stmt) == SQLITE_ROW else { throw dbError() }
         return try ScanProgress(enabled: scanEnabled(), pending: Int(sqlite3_column_int64(stmt,0)), running: Int(sqlite3_column_int64(stmt,1)), done: Int(sqlite3_column_int64(stmt,2)), skipped: Int(sqlite3_column_int64(stmt,3)),
+            unclassified: Int(scalarInt("""
+                SELECT count(*) FROM results r WHERE r.category='\(VisionRecognition.reviewCategory)'
+                AND r.write_state<>'verified'
+                AND EXISTS (SELECT 1 FROM tasks t WHERE t.asset_id=r.asset_id AND t.kind='ai' AND t.state='done')
+                """)),
+            retriedPending: Int(sqlite3_column_int64(stmt,4)),
             pendingIndex: Int(scalarInt("SELECT count(*) FROM tasks WHERE kind='gps' AND state='pending'")),
             runningIndex: Int(scalarInt("SELECT count(*) FROM tasks WHERE kind='gps' AND state='running'")),
             indexed: Int(scalarInt("SELECT count(*) FROM tasks WHERE kind='gps' AND state='done'")),
             pendingWrites: Int(scalarInt("SELECT count(*) FROM tasks WHERE kind='write' AND state='pending'")) + Int(scalarInt("SELECT count(*) \(Self.readyAutomaticWrites)")),
-            runningWrites: Int(scalarInt("SELECT count(*) FROM tasks WHERE kind='write' AND state='running'")),
-            uncertainWrites: Int(scalarInt("SELECT count(*) FROM tasks WHERE kind='write' AND state='needs_verification'")))
+            runningWrites: Int(scalarInt("SELECT count(*) FROM tasks WHERE kind='write' AND state='running'")) +
+                Int(scalarInt("""
+                    SELECT count(*) FROM automatic_location_writes a JOIN people_operations o ON o.id=a.operation_id
+                    WHERE o.state IN ('prepared','writing')
+                    """)),
+            uncertainWrites: Int(scalarInt("SELECT count(*) FROM tasks WHERE kind='write' AND state='needs_verification'")) +
+                Int(scalarInt("SELECT count(*) FROM people_operations WHERE source='location' AND state='needs_verification'")),
+            verifiedWrites: Int(scalarInt("SELECT count(*) FROM results WHERE write_state='verified'")),
+            located: Int(scalarInt("SELECT count(*) FROM location_candidates WHERE status='local_address'")),
+            locationsWithoutAddress: Int(scalarInt("SELECT count(*) FROM location_candidates WHERE status<>'local_address'")),
+            pendingLocationWrites: Int(scalarInt("SELECT count(*) \(Self.readyAutomaticLocationWrites)")))
     }
 
     @discardableResult
@@ -767,7 +931,12 @@ public final class Store {
         do {
             var added = 0
             for id in ids {
-                let stmt = try prepare("INSERT OR IGNORE INTO tasks(asset_id,kind,state,priority) VALUES(?,'gps','pending',20)")
+                let stmt = try prepare("""
+                    INSERT INTO tasks(asset_id,kind,state,priority) VALUES(?,'gps','pending',20)
+                    ON CONFLICT(asset_id,kind) DO UPDATE SET state='pending',next_attempt=0
+                    WHERE tasks.state='done' AND EXISTS (SELECT 1 FROM location_candidates l
+                        WHERE l.asset_id=tasks.asset_id AND l.status='coordinates_no_local_address')
+                    """)
                 defer { sqlite3_finalize(stmt) }
                 try bind(id, to: stmt, at: 1)
                 try stepDone(stmt)
@@ -789,8 +958,14 @@ public final class Store {
             try bind(token, to: stmt, at: 2)
             guard sqlite3_bind_int64(stmt, 3, now) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW, let asset = sqlite3_column_text(stmt, 0) else { throw StoreError.invalidTransition }
             let assetID = String(cString: asset)
-            try recordPersonCandidates(assetID: assetID, names: value.names)
+            if value.recordsPeople { try recordPersonCandidates(assetID: assetID, names: value.names) }
             try recordLocationCandidates(assetID: assetID, value: location)
+            if location.status == .localAddress {
+                let request = try prepare("INSERT OR IGNORE INTO automatic_location_writes(asset_id) VALUES(?)")
+                defer { sqlite3_finalize(request) }
+                try bind(assetID, to: request, at: 1)
+                try stepDone(request)
+            }
             let update = try prepare("UPDATE tasks SET state='done',token=NULL,lease_expires=NULL WHERE id=? AND token=? AND state='running'")
             defer { sqlite3_finalize(update) }
             guard sqlite3_bind_int64(update, 1, id) == SQLITE_OK else { throw dbError() }
@@ -812,8 +987,12 @@ public final class Store {
         do {
             let stmt = try prepare("INSERT OR IGNORE INTO tasks(asset_id,kind,state,priority) SELECT ?,'ai','pending',? WHERE NOT EXISTS (SELECT 1 FROM results WHERE asset_id=?)")
             defer { sqlite3_finalize(stmt) }
-            let request = automaticallyWrite ? try prepare("INSERT OR IGNORE INTO automatic_writes(asset_id) VALUES(?)") : nil
+            let request = automaticallyWrite ? try prepare("""
+                INSERT OR IGNORE INTO automatic_writes(asset_id) SELECT ?1
+                WHERE NOT EXISTS (SELECT 1 FROM results WHERE asset_id=?1 AND category=?2)
+                """) : nil
             defer { if let request { sqlite3_finalize(request) } }
+            if let request { try bind(VisionRecognition.reviewCategory, to: request, at: 2) }
             var added = 0
             for id in ids {
                 sqlite3_reset(stmt)
@@ -998,6 +1177,15 @@ public final class Store {
         guard sqlite3_changes(db) == 1 else { throw StoreError.invalidTransition }
     }
 
+    @discardableResult
+    public func retryUnrecognizedPhotos() throws -> Int {
+        try execute("""
+            UPDATE tasks SET state='pending',next_attempt=0
+            WHERE kind='ai' AND (state='no_local_preview' OR (state='pending' AND next_attempt>0))
+            """)
+        return Int(sqlite3_changes(db))
+    }
+
     public func outstanding(kind: TaskKind) throws -> Int {
         let stmt = try prepare("SELECT count(*) FROM tasks WHERE kind=? AND state IN ('pending','running')")
         defer { sqlite3_finalize(stmt) }
@@ -1157,11 +1345,25 @@ public final class Store {
         try prepareIndexedWrite(assetID: assetID, description: description, keywords: keywords, source: "location")
     }
 
-    private func prepareIndexedWrite(assetID: String, description: String, keywords: [String], source: String) throws -> PeopleWriteOperation? {
+    func prepareAutomaticLocationWrite(assetID: String, description: String, keywords: [String],
+                                       currentLocation: LocationCandidates? = nil) throws -> PeopleWriteOperation? {
+        try prepareIndexedWrite(assetID: assetID, description: description, keywords: keywords,
+                               source: "location", automatic: true, currentLocation: currentLocation)
+    }
+
+    private func prepareIndexedWrite(assetID: String, description: String, keywords: [String], source: String,
+                                     automatic: Bool = false, currentLocation: LocationCandidates? = nil) throws -> PeopleWriteOperation? {
         try execute("BEGIN IMMEDIATE")
         do {
             guard let cached = try result(assetID: assetID),
                   cached.writeState == .pending || cached.writeState == .verified else { throw StoreError.invalidTransition }
+            if automatic {
+                let ready = try prepare("SELECT 1 \(Self.readyAutomaticLocationWrites) AND a.asset_id=?")
+                defer { sqlite3_finalize(ready) }
+                try bind(assetID, to: ready, at: 1)
+                guard try scanEnabled(), sqlite3_step(ready) == SQLITE_ROW else { throw StoreError.invalidTransition }
+                if let currentLocation { try recordLocationCandidates(assetID: assetID, value: currentLocation) }
+            }
             let names: [String]
             if source == "people" {
                 guard let candidates = try personCandidates(assetID: assetID) else { throw StoreError.invalidTransition }
@@ -1173,7 +1375,11 @@ public final class Store {
             if cached.writeState == .pending, try snapshot(assetID: assetID) != nil { throw StoreError.invalidTransition }
             if let receipt = try writeReceipt(assetID: assetID), receipt.status == "undoing" || receipt.status == "needs_review" { throw StoreError.invalidTransition }
             let additions = PersonKeywords.plan(existing: keywords, names: names).additions
-            if additions.isEmpty { try execute("COMMIT"); return nil }
+            if additions.isEmpty {
+                if automatic { try finishAutomaticLocationWrite(assetID: assetID) }
+                try execute("COMMIT")
+                return nil
+            }
             let id = UUID().uuidString
             let insert = try prepare("INSERT INTO people_operations(id,asset_id,before_description,before_keywords,added_keywords,state,source) VALUES(?,?,?,?,?,'prepared',?)")
             defer { sqlite3_finalize(insert) }
@@ -1184,6 +1390,7 @@ public final class Store {
             try bind(String(decoding: try JSONEncoder().encode(additions), as: UTF8.self), to: insert, at: 5)
             try bind(source, to: insert, at: 6)
             try stepDone(insert)
+            if automatic { try finishAutomaticLocationWrite(assetID: assetID, operationID: id) }
             try execute("COMMIT")
             return PeopleWriteOperation(id: id, assetID: assetID, beforeDescription: description, beforeKeywords: keywords, addedKeywords: additions, afterKeywords: nil, writeReturned: false, undoEligible: false, state: "prepared")
         } catch {

@@ -15,14 +15,14 @@ public enum WorkerRunner {
             script = helper.deletingLastPathComponent().deletingLastPathComponent()
                 .appendingPathComponent("Resources/people_index.py")
         }
-        guard FileManager.default.isReadableFile(atPath: script.path) else { return 3 }
-        let client = PeopleClient(executable: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("AI-Photo-Manager/.venv/bin/python"), script: script)
+        let client = PeopleClient.isLegacyPythonAvailable && FileManager.default.isReadableFile(atPath: script.path)
+            ? PeopleClient(executable: PeopleClient.legacyPython, script: script) : nil
         let outcome = await runAuthorized(database: url, client: client)
-        await client.stop()
+        await client?.stop()
         return outcome
     }
 
-    private static func runAuthorized(database url: URL, client: PeopleClient) async -> Int32 {
+    private static func runAuthorized(database url: URL, client: PeopleClient?) async -> Int32 {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             guard let lease = WorkerLease(directory: url.deletingLastPathComponent()) else { return 4 }
@@ -32,6 +32,9 @@ public enum WorkerRunner {
             let directory = url.deletingLastPathComponent()
             WorkerSupervisor.heartbeat(directory: directory, stage: "恢复任务")
             try control.recoverInterruptedTasks()
+            try control.recoverAutomaticLocationWrites()
+            try control.enqueueCachedLocationWrites()
+            try control.enqueueMissingLocationLookups()
             let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Run a user-requested photo scan")
             defer { ProcessInfo.processInfo.endActivity(activity) }
             var power: IOPMAssertionID = 0
@@ -39,70 +42,148 @@ public enum WorkerRunner {
                                                         IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                                         "Photo Atlas background processing" as CFString, &power)
             defer { if assertion == kIOReturnSuccess { IOPMAssertionRelease(power) } }
-            let engine = try ProcessingEngine(url: url, preview: { id in
-                try await LocalPreview.requiredJPEG(id: id, size: 1536)
-            }, analyze: { data in
-                try await Ollama.infer(image: data, ocrExecutable: URL(fileURLWithPath: CommandLine.arguments[0]))
-            })
+            let addressCache = try? PhotosLocationCache()
             let indexing = try IndexingEngine(url: url, lookup: { id in
-                let exists = await Task.detached(priority: .utility) {
-                    let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
-                    return asset?.localIdentifier == id
-                }.value
-                guard exists else { throw PreviewFailure.assetUnavailable }
-                return try await client.candidates(for: id)
+                try await locationAndPeople(id: id, addressCache: addressCache, client: client)
             })
             let writing = try WriteEngine(url: url, read: { id in
                 try await Task.detached(priority: .utility) { try PhotosAdapter.read(id: id) }.value
-            }, write: { id, before, description, keywords in
-                _ = try await Task.detached(priority: .utility) {
+            }, writeAndReadBack: { id, before, description, keywords in
+                try await Task.detached(priority: .utility) {
                     try PhotosAdapter.write(id: id, before: before, description: description, keywords: keywords)
                 }.value
+            }, readLocation: { id in
+                do { return try await nativeLocation(id: id, addressCache: addressCache) }
+                catch PreviewFailure.assetUnavailable { return LocationCandidates(status: .readError, keywords: []) }
             })
-            try await writing.reconcileUncertainWrites {
-                WorkerSupervisor.heartbeat(directory: directory, stage: "核验写入")
-            }
-            while !Task.isCancelled {
-                guard try control.scanEnabled() else { break }
-                try DiskSpace.read(at: directory).requireCapacity()
-                WorkerSupervisor.heartbeat(directory: directory, stage: "识别照片与更新元数据")
-                async let recognition = engine.runOne()
-                var writeStep = WorkerStep.idle
-                var wrote = false
-                // Preparing a snapshot and writing it are two steps. Keep one writer
-                // and limit backlog work per round so it cannot monopolize the scan.
-                for _ in 0..<3 {
-                    guard try control.scanEnabled() else { break }
-                    try DiskSpace.read(at: directory).requireCapacity()
-                    writeStep = await writing.runOne()
-                    guard writeStep == .completed || writeStep == .skipped else { break }
-                    wrote = true
-                }
-                let indexStep = try control.scanEnabled() && writeStep != .unavailable && writeStep != .deferred
-                    ? await indexing.runOne() : .idle
-                let step = await recognition
-                if writeStep == .unavailable { return 3 }
-                if writeStep == .deferred { return 6 }
-                guard try control.scanEnabled() else { break }
-                if step == .idle && indexStep == .idle && !wrote {
-                    let aiRemaining = try await engine.hasOutstanding()
-                    let indexRemaining = try await indexing.hasOutstanding()
-                    let writeRemaining = try await writing.hasOutstanding()
-                    if !aiRemaining && !indexRemaining && !writeRemaining {
-                        try control.setScanEnabled(false)
-                        break
+            let pulse = ScanPulse(directory: directory)
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                // Two bounded preview requests let a slow iCloud image yield to the next one.
+                for _ in 0..<2 {
+                    let engine = try ProcessingEngine(url: url, preview: { id in
+                        try await LocalPreview.requiredJPEG(id: id, size: 1536)
+                    }, analyze: VisionRecognition.analyze)
+                    group.addTask(priority: .utility) {
+                        try await runQueue(database: url, kind: .ai, pulse: pulse, step: { await engine.runOne() })
                     }
                 }
-                if step == .unavailable || indexStep == .unavailable { return 3 }
-                if step != .completed && step != .skipped && indexStep != .completed && !wrote {
-                    for _ in 0..<20 {
-                        guard try control.scanEnabled() else { return 0 }
-                        try await Task.sleep(nanoseconds: 1_000_000_000)
-                    }
+                group.addTask(priority: .utility) {
+                    try await runQueue(database: url, kind: .gps, pulse: pulse, step: { await indexing.runOne() })
                 }
+                group.addTask(priority: .utility) {
+                    try await runWrites(database: url, writing: writing, pulse: pulse)
+                }
+                while let _ = try await group.next() {}
             }
+            try control.setScanEnabled(false)
             return 0
         } catch ResourceError.diskSpaceLow { return 5 }
+        catch WorkerFailure.writeInterrupted { return 6 }
         catch { return 3 }
+    }
+
+    private enum WorkerFailure: Error { case writeInterrupted }
+
+    private static func runQueue(database: URL, kind: TaskKind, pulse: ScanPulse,
+                                 step: @Sendable () async -> WorkerStep) async throws {
+        let control = try Store(url: database)
+        while !Task.isCancelled, try control.scanEnabled() {
+            try await pulse.checkCapacity()
+            switch await step() {
+            case .idle, .busy:
+                guard try control.outstanding(kind: kind) > 0 else { return }
+                try await Task.sleep(for: .seconds(1))
+            case .unavailable: throw StoreError.invalidTransition
+            case .completed, .skipped, .deferred: await pulse.progress()
+            }
+        }
+    }
+
+    private static func runWrites(database: URL, writing: WriteEngine, pulse: ScanPulse) async throws {
+        let control = try Store(url: database)
+        let directory = database.deletingLastPathComponent()
+        try await writing.reconcileUncertainWrites {
+            WorkerSupervisor.heartbeat(directory: directory, stage: "核验写入")
+        }
+        var normalSteps = 0
+        while !Task.isCancelled, try control.scanEnabled() {
+            try await pulse.checkCapacity()
+            if normalSteps >= 6 {
+                normalSteps = 0
+                if try await runLocationWrite(writing, pulse: pulse) { continue }
+            }
+            switch await writing.runOne() {
+            case .completed, .skipped:
+                normalSteps += 1
+                await pulse.progress()
+            case .unavailable: throw StoreError.invalidTransition
+            case .deferred: throw WorkerFailure.writeInterrupted
+            case .idle, .busy:
+                if try await runLocationWrite(writing, pulse: pulse) { continue }
+                if try control.outstanding(kind: .ai) == 0, try control.outstanding(kind: .gps) == 0,
+                   try await !writing.hasOutstanding() { return }
+                if try !control.hasRunningTasks() { await pulse.progress() }
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    private static func runLocationWrite(_ writing: WriteEngine, pulse: ScanPulse) async throws -> Bool {
+        switch await writing.runOneLocation() {
+        case .completed, .skipped:
+            await pulse.progress()
+            return true
+        case .unavailable: throw StoreError.invalidTransition
+        case .deferred: throw WorkerFailure.writeInterrupted
+        case .idle, .busy: return false
+        }
+    }
+
+    private static func locationAndPeople(id: String, addressCache: PhotosLocationCache?, client: PeopleClient?) async throws -> PhotoIndexCandidates {
+        let native = try await nativeLocation(id: id, addressCache: addressCache)
+        let legacy = try? await client?.candidates(for: id)
+        // The legacy lookup remains available for manually reviewed candidates.
+        let location = native.status == .coordinatesNoLocalAddress && legacy?.location?.status == .localAddress
+            ? legacy?.location ?? native : native
+        return PhotoIndexCandidates(names: legacy?.names ?? [], location: location, recordsPeople: legacy != nil)
+    }
+
+    private static func nativeLocation(id: String, addressCache: PhotosLocationCache?) async throws -> LocationCandidates {
+        struct GPS: Sendable { let latitude: Double; let longitude: Double }
+        let gps = try await Task.detached(priority: .utility) {
+            guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject,
+                  asset.localIdentifier == id else { throw PreviewFailure.assetUnavailable }
+            guard let coordinates = asset.location?.coordinate else { return nil as GPS? }
+            return GPS(latitude: coordinates.latitude, longitude: coordinates.longitude)
+        }.value
+        guard let gps else { return LocationCandidates(status: .noCoordinates, keywords: []) }
+        guard (-90...90).contains(gps.latitude), (-180...180).contains(gps.longitude) else {
+            return LocationCandidates(status: .invalidCoordinates, keywords: [])
+        }
+        return try await addressCache?.candidates(for: id, latitude: gps.latitude, longitude: gps.longitude)
+            ?? LocationCandidates(status: .coordinatesNoLocalAddress, keywords: [])
+    }
+}
+
+private actor ScanPulse {
+    let directory: URL
+    private let clock = ContinuousClock()
+    private var lastProgress: ContinuousClock.Instant?
+    private var lastCapacityCheck: ContinuousClock.Instant?
+
+    init(directory: URL) { self.directory = directory }
+
+    func checkCapacity() throws {
+        let now = clock.now
+        if let lastCapacityCheck, now - lastCapacityCheck < .seconds(2) { return }
+        try DiskSpace.read(at: directory).requireCapacity()
+        lastCapacityCheck = now
+    }
+
+    func progress() {
+        let now = clock.now
+        if let lastProgress, now - lastProgress < .seconds(2) { return }
+        WorkerSupervisor.heartbeat(directory: directory, stage: "识别、地点和写入")
+        lastProgress = now
     }
 }

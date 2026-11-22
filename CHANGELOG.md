@@ -1,0 +1,21 @@
+# 更新记录 / Changelog
+
+## 未发布 / Unreleased
+
+### 中文
+
+- 使用 macOS Vision 在本机识别画面标签和中英文文字。批量扫描与单张识别无需下载模型。
+- 识别、GPS 地点查询和写回各自推进。最多同时请求两张预览，iCloud 预览超时后重新排队。
+- 使用同一次 Photos 脚本调用执行写前比对、写入和读回。保留原始快照及不确定写入的核验流程。
+- 匹配照片当前 GPS 与 Photos 本地缓存，添加城市和地区关键词。历史照片可单独补地点。
+- 扫描页分别显示识别、GPS 和写回进度，并列出待核验、待补地点及识别重试。
+
+### English
+
+- Use macOS Vision on-device for image labels and Chinese and English text in both batch and single-photo recognition.
+- Run recognition, GPS lookup, and writeback independently. Keep at most two previews in flight and retry timed-out iCloud previews.
+- Check existing metadata, write changes, and verify the readback in one Photos script call. Keep the original snapshot and recovery for uncertain writes.
+- Match current GPS coordinates with cached Photos place names for city and region keywords. Existing results can receive separate location updates.
+- Show separate recognition, GPS, and writeback stages with verification, location updates, and recognition retries.
+
+The existing database and queue can carry forward. Location results depend on Photos’ local address cache. Full-library throughput still depends on preview availability and Photos writeback.

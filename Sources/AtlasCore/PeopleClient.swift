@@ -6,10 +6,25 @@ public enum PeopleClientError: Error { case unavailable, busy, diskLow, invalidR
 public struct PhotoIndexCandidates: Sendable {
     public let names: [String]
     public let location: LocationCandidates?
+    let recordsPeople: Bool
+
+    init(names: [String], location: LocationCandidates?, recordsPeople: Bool = true) {
+        self.names = names
+        self.location = location
+        self.recordsPeople = recordsPeople
+    }
 }
 
 /// Keeps one private helper alive for repeated lookups; names travel only through pipes.
 public actor PeopleClient {
+    public static var legacyPython: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("AI-Photo-Manager/.venv/bin/python")
+    }
+
+    public static var isLegacyPythonAvailable: Bool {
+        FileManager.default.isExecutableFile(atPath: legacyPython.path)
+    }
+
     private struct Reply: Decodable { let status: String; let names: [String]?; let location: LocationCandidates? }
     private let executable: URL
     private let script: URL

@@ -10,7 +10,7 @@ struct ResourcesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 Text("系统监控").font(.largeTitle.bold())
-                Text("当前显示管理中心进程自身的资源使用，不包含独立后台、Ollama 或照片应用。")
+                Text("当前显示管理中心进程自身的资源使用。后台扫描和照片应用另有独立进程。")
                     .foregroundStyle(.secondary)
                 HStack(spacing: 14) {
                     StatCard(title: "应用 CPU", value: snapshot?.appCPUPercent.map { $0.formatted(.number.precision(.fractionLength(1))) + "%" } ?? "采样中", symbol: "cpu")

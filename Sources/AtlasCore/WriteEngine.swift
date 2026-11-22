@@ -4,22 +4,39 @@ import Foundation
 public actor WriteEngine {
     private let store: Store
     private let read: @Sendable (String) async throws -> PhotoMetadata
-    private let write: @Sendable (String, PhotoMetadata, String, [String]) async throws -> Void
+    private let writeAndReadBack: @Sendable (String, PhotoMetadata, String, [String]) async throws -> PhotoMetadata
     private let clock: @Sendable () -> Int64
+    private let readLocation: (@Sendable (String) async throws -> LocationCandidates)?
     private var running = false
     private var retryAfter: [String: Int64] = [:]
+    private var locationRetryAfter: [String: Int64] = [:]
 
     public init(url: URL, read: @escaping @Sendable (String) async throws -> PhotoMetadata,
                 write: @escaping @Sendable (String, PhotoMetadata, String, [String]) async throws -> Void,
                 clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970) }) throws {
+        try self.init(url: url, read: read, writeAndReadBack: { id, snapshot, description, keywords in
+            let before = try await read(id)
+            guard before.id == id, before.description == snapshot.description,
+                  before.keywords == snapshot.keywords else { throw StoreError.invalidTransition }
+            try Task.checkCancellation()
+            try await write(id, before, description, keywords)
+            return try await read(id)
+        }, clock: clock)
+    }
+
+    /// The adapter must compare current metadata against the approved snapshot before writing and return a fresh readback.
+    public init(url: URL, read: @escaping @Sendable (String) async throws -> PhotoMetadata,
+                writeAndReadBack: @escaping @Sendable (String, PhotoMetadata, String, [String]) async throws -> PhotoMetadata,
+                readLocation: (@Sendable (String) async throws -> LocationCandidates)? = nil,
+                clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970) }) throws {
         store = try Store(url: url)
         self.read = read
-        self.write = write
+        self.writeAndReadBack = writeAndReadBack
+        self.readLocation = readLocation
         self.clock = clock
     }
     public func hasOutstanding() throws -> Bool {
-        let progress = try store.scanProgress()
-        return progress.pendingWrites + progress.runningWrites > 0
+        try store.hasPendingPhotoWrites() || store.hasPendingAutomaticLocationWrites()
     }
 
     func reconcileUncertainWrites(heartbeat: () -> Void = {}) async throws {
@@ -27,6 +44,13 @@ public actor WriteEngine {
             guard !Task.isCancelled, try store.scanEnabled() else { break }
             heartbeat()
             try? await verifyUncertainWrite(assetID: id)
+        }
+        for id in try store.uncertainAutomaticLocationOperationIDs() {
+            guard !Task.isCancelled, try store.scanEnabled() else { break }
+            heartbeat()
+            guard let operation = try store.peopleOperation(id: id),
+                  let observed = try? await read(operation.assetID), observed.id == operation.assetID else { continue }
+            try? store.confirmPeopleWrite(operationID: id, description: observed.description, keywords: observed.keywords)
         }
     }
 
@@ -52,12 +76,9 @@ public actor WriteEngine {
             try Task.checkCancellation()
             guard let result = try store.result(assetID: task.assetID), result.writeState == .writing,
                   let snapshot = try store.snapshot(assetID: task.assetID) else { throw StoreError.invalidTransition }
-            let before = try await read(task.assetID)
-            guard before.id == task.assetID, before.description == snapshot.description,
-                  before.keywords == snapshot.keywords else { throw StoreError.invalidTransition }
+            let before = PhotoMetadata(id: task.assetID, description: snapshot.description, keywords: snapshot.keywords)
             try Task.checkCancellation()
-            try await write(task.assetID, before, result.description, result.keywords)
-            let after = try await read(task.assetID)
+            let after = try await writeAndReadBack(task.assetID, before, result.description, result.keywords)
             guard after.id == task.assetID else { throw StoreError.invalidTransition }
             try store.confirmAndFinishWrite(task: task, now: clock(), description: after.description, keywords: after.keywords)
             return .completed
@@ -76,6 +97,59 @@ public actor WriteEngine {
         }
     }
 
+    func runOneLocation() async -> WorkerStep {
+        guard !running else { return .busy }
+        running = true
+        defer { running = false }
+        let now = clock()
+        locationRetryAfter = locationRetryAfter.filter { $0.value > now }
+        let id: String
+        do {
+            guard let candidate = try store.nextAutomaticLocationWrite(skipping: Set(locationRetryAfter.keys)) else { return .idle }
+            id = candidate
+        } catch { return .unavailable }
+        let before: PhotoMetadata
+        let currentLocation: LocationCandidates?
+        do {
+            currentLocation = try await readLocation?(id)
+            if let currentLocation, currentLocation.status != .localAddress {
+                try store.recordLocationCandidates(assetID: id, value: currentLocation)
+                return .skipped
+            }
+            before = try await read(id)
+            guard before.id == id else { throw StoreError.invalidTransition }
+            try Task.checkCancellation()
+        } catch {
+            locationRetryAfter[id] = now <= Int64.max - 60 ? now + 60 : Int64.max
+            return .skipped
+        }
+        let operation: PeopleWriteOperation
+        do {
+            guard let prepared = try store.prepareAutomaticLocationWrite(assetID: id, description: before.description,
+                                                                          keywords: before.keywords, currentLocation: currentLocation) else { return .completed }
+            operation = prepared
+        } catch StoreError.invalidTransition { return .skipped }
+        catch { return .unavailable }
+        do { try store.beginPeopleWrite(operationID: operation.id) }
+        catch { return .unavailable }
+        do {
+            let after = try await writeAndReadBack(id, before, before.description, operation.addedKeywords)
+            guard after.id == id else { throw StoreError.invalidTransition }
+            try store.markPeopleWriteReturned(operationID: operation.id)
+            try store.confirmPeopleWrite(operationID: operation.id, description: after.description, keywords: after.keywords)
+            return .completed
+        } catch {
+            do { try store.markPeopleNeedsVerification(operationID: operation.id) }
+            catch { return .unavailable }
+            // A timeout can occur after Photos applied the write. Only perform a read here.
+            if let observed = try? await read(id), observed.id == id,
+               (try? store.confirmPeopleWrite(operationID: operation.id, description: observed.description, keywords: observed.keywords)) != nil {
+                return .completed
+            }
+            return .skipped
+        }
+    }
+
     private func prepareAutomaticWrite() async -> WorkerStep {
         let now = clock()
         retryAfter = retryAfter.filter { $0.value > now }
@@ -88,8 +162,10 @@ public actor WriteEngine {
             let before = try await read(id)
             guard before.id == id else { throw StoreError.invalidTransition }
             try Task.checkCancellation()
+            let location = try? await readLocation?(id)
             do {
-                try store.approveWrite(assetID: id, description: before.description, keywords: before.keywords, automatic: true)
+                try store.approveWrite(assetID: id, description: before.description, keywords: before.keywords,
+                                       automatic: true, currentLocation: location, useCachedLocation: readLocation == nil)
             } catch StoreError.invalidTransition {
                 // Pause, a privacy decision, or another write can win while Photos is being read.
                 return .skipped

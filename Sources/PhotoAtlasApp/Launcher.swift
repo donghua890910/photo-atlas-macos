@@ -15,7 +15,7 @@ struct Launcher {
                 let data = try Data(contentsOf: URL(fileURLWithPath: args[2]))
                 guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let id = object["asset_id"] as? String, let resource = Bundle.main.resourceURL else { exit(2) }
-                let python = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("AI-Photo-Manager/.venv/bin/python")
+                let python = PeopleClient.legacyPython
                 let client = PeopleClient(executable: python, script: resource.appendingPathComponent("people_index.py"))
                 let first = try await client.names(for: id)
                 let second = try await client.names(for: id)

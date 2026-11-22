@@ -68,9 +68,10 @@ JSON.stringify(current);
 
     private static func invoke(_ input: [String: Any], id: String) throws -> PhotoMetadata {
         let payload = try JSONSerialization.data(withJSONObject: input)
-        guard payload.count <= 16_000 else { throw StoreError.invalidInput }
+        let inputLimit = 65_536
+        guard payload.count <= inputLimit else { throw StoreError.invalidInput }
         let data = try ScriptProcess.run(executable: URL(fileURLWithPath: "/usr/bin/osascript"),
-                                         arguments: ["-l", "JavaScript", "-e", script], input: payload)
+                                         arguments: ["-l", "JavaScript", "-e", script], input: payload, maximumInput: inputLimit)
         return try parse(data, expectedID: id)
     }
 }

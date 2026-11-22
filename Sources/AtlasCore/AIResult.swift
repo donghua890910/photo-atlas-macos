@@ -1,6 +1,6 @@
 import Foundation
 
-public struct AIResult: Decodable, Sendable {
+public struct AIResult: Codable, Sendable {
     public let description: String
     public let keywords: [String]
     public let sensitive: Bool

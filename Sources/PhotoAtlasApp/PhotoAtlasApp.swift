@@ -29,10 +29,8 @@ struct Dashboard: View {
     @State private var imageCount: Int?
     @State private var videoCount: Int?
     @State private var isLoading = false
-    @State private var ollamaStatus = "尚未检测"
     @State private var backgroundStatus = "尚未检测"
     @State private var legacyStatus = "尚未检查"
-    @State private var modelAvailable = false
     @State private var statistics: DashboardStats?
     @State private var mappingStatus: String?
 
@@ -79,7 +77,7 @@ struct Dashboard: View {
                     HStack(spacing: 14) {
                         StatCard(title: "AI 已生成", value: statistics.map { $0.aiCached.formatted() } ?? "—", symbol: "sparkles")
                         StatCard(title: "写入已验证", value: statistics.map { $0.verifiedWrites.formatted() } ?? "—", symbol: "checkmark.circle")
-                        StatCard(title: "待写入", value: statistics.map { $0.pendingWrites.formatted() } ?? "—", symbol: "tray")
+                        StatCard(title: "当前待写回", value: scan.progress.map { ($0.pendingWrites + $0.pendingLocationWrites).formatted() } ?? "—", symbol: "tray")
                     }
                     if let stats = statistics, stats.needsVerification > 0 || stats.sensitive > 0 {
                         Text("敏感结果 \(stats.sensitive) · 待核验写入 \(stats.needsVerification)")
@@ -111,9 +109,8 @@ struct Dashboard: View {
                     }
                     GroupBox {
                         VStack(alignment: .leading, spacing: 12) {
-                            Label("本地 AI 模型", systemImage: "sparkles").font(.headline)
-                            Text(ollamaStatus).foregroundStyle(.secondary)
-                            Button("检测 Ollama") { Task { await checkOllama() } }
+                            Label("内置照片识别", systemImage: "sparkles").font(.headline)
+                            Text("在本机识别画面标签和中英文文字。").foregroundStyle(.secondary)
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
                     }
                     GroupBox {
@@ -137,7 +134,7 @@ struct Dashboard: View {
             }
             }
         }
-        .task { refreshStatistics(); await migrateLegacy(); if !AppEnvironment.isUITest, await scan.prepareAccess() { scan.restoreIfNeeded() }; await checkLibrary(request: false); await checkOllama(); await checkRequestedAsset(); await checkBackground() }
+        .task { refreshStatistics(); await migrateLegacy(); if !AppEnvironment.isUITest, await scan.prepareAccess() { scan.restoreIfNeeded() }; await checkLibrary(request: false); await checkRequestedAsset(); await checkBackground() }
         .task { await scan.monitor() }
         .onChange(of: page) { value in if value == "overview" { refreshStatistics() } }
     }
@@ -255,24 +252,6 @@ struct Dashboard: View {
         }
     }
 
-    @MainActor private func checkOllama() async {
-        guard let url = URL(string: "http://127.0.0.1:11434/api/tags") else { return }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 4
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let response = response as? HTTPURLResponse, response.statusCode == 200,
-                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let models = json["models"] as? [[String: Any]] else {
-                throw URLError(.badServerResponse)
-            }
-            modelAvailable = models.contains { ($0["name"] as? String) == "qwen3-vl:4b-instruct" }
-            ollamaStatus = modelAvailable ? "Ollama 已连接 · qwen3-vl:4b-instruct 已安装" : "Ollama 已连接，但未找到 qwen3-vl:4b-instruct"
-        } catch {
-            modelAvailable = false
-            ollamaStatus = "无法连接本机 Ollama，请确认服务已启动。"
-        }
-    }
 }
 
 struct StatCard: View {

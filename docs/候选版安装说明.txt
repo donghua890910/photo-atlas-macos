@@ -1,15 +1,19 @@
-Photo Atlas
+Photo Atlas 0.4.9 候选版
 
-1. 将 Photo Atlas 拖到 Applications。
-2. 打开应用并按系统提示允许访问照片和控制照片应用。
-3. 确认本机 Ollama 已运行并安装 qwen3-vl:4b-instruct。
-4. 在「智能扫描」选择范围并开始，或继续已有队列。
-5. 人物和地点候选需要 Python 虚拟环境与 osxphotos，详见 README.md。
+1. 如果旧版正在扫描，先暂停并等待当前任务保存，再退出旧版。
+2. 将 Photo Atlas 拖到 Applications，打开并按系统提示授权照片访问和自动化。
+3. 在「智能扫描」选择范围并开始，或点击「继续已有队列」。
+4. 新版以当前 GPS 匹配 Photos 本地缓存的城市和地区词。已写回照片可以单独补地点，保留原说明和关键词。
+5. 从「处理记录」查看核验结果。人物候选的可选依赖详见 README.md。
 
-Photo Atlas
+候选安装包面向 Apple Silicon，要求 macOS 13 或更新版本，使用临时签名。
 
-1. Drag Photo Atlas to Applications.
-2. Open the app and allow Photos access and automation when prompted.
-3. Start Ollama and install qwen3-vl:4b-instruct.
-4. Select a scan scope and start, or resume an existing queue.
-5. Person and location candidates require a Python environment and osxphotos. See README.md.
+Photo Atlas 0.4.9 candidate
+
+1. If an older version is scanning, pause it and wait for the current work to save before quitting it.
+2. Drag Photo Atlas to Applications, open it, and allow Photos access and automation when prompted.
+3. Select a scan scope and start, or resume the existing queue.
+4. Current GPS coordinates are matched to Photos’ cached city and region names. Location updates can be added to previously written photos while preserving the original caption and keywords.
+5. See processing history for verification results and the README for optional person lookup dependencies.
+
+The candidate installer targets Apple Silicon, requires macOS 13 or later, and uses ad hoc signing.

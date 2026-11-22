@@ -77,6 +77,10 @@ struct PhotoBrowser: View {
                     if let category = result.category, !category.isEmpty {
                         Text("分类：\(category)").font(.callout).foregroundStyle(.secondary)
                     }
+                    if result.needsRecognitionReview && result.writeState == .pending {
+                        Label("请编辑说明和关键词后再审核写入。", systemImage: "exclamationmark.circle")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                     Text("关键词").font(.headline)
                     Text(result.keywords.joined(separator: " · ")).textSelection(.enabled)
                     if result.sensitive {
@@ -380,7 +384,7 @@ struct PhotoBrowser: View {
             let client: PeopleClient
             if let existing = peopleClient { client = existing }
             else {
-                let python = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("AI-Photo-Manager/.venv/bin/python")
+                let python = PeopleClient.legacyPython
                 guard let script = Bundle.main.resourceURL?.appendingPathComponent("people_index.py") else { throw PeopleClientError.unavailable }
                 client = PeopleClient(executable: python, script: script)
                 peopleClient = client
@@ -643,19 +647,19 @@ struct PhotoBrowser: View {
                 if selection == id { result = cached; message = "使用已保存的结果，无需重复识别。" }
                 return
             }
-            guard let image = await LocalPreview.jpeg(id: id, size: 768) else {
-                if selection == id { message = "未找到本地可用预览，已跳过；没有下载 iCloud 原片。" }
+            guard let image = await LocalPreview.jpeg(id: id, size: 1536) else {
+                if selection == id { message = "无法取得照片预览，请检查照片权限或 iCloud 连接后重试。" }
                 return
             }
             if selection == id { message = "正在本机识别，请稍候…" }
-            let output = try await Ollama.infer(image: image, ocrExecutable: AppEnvironment.workerExecutable)
+            let output = try await VisionRecognition.analyzeInHelper(image: image, executable: AppEnvironment.workerExecutable)
             try db.cache(assetID: id, description: output.description, keywords: output.keywords, sensitive: output.sensitive, category: output.category)
             if selection == id {
                 result = try db.result(assetID: id)
                 message = "识别结果已保存在本机，等待审核。"
             }
         } catch {
-            if selection == id { message = "识别或保存失败，请检查 Ollama 和磁盘状态后重试。" }
+            if selection == id { message = "本机识别或保存失败，请检查照片和磁盘状态后重试。" }
         }
     }
 }

@@ -1,6 +1,5 @@
 import Foundation
 import Vision
-import ImageIO
 
 private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -90,21 +89,8 @@ public enum Ollama {
     }
 
     public static func recognizedText(in image: Data) throws -> [String] {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["zh-Hans", "en-US"]
-        request.usesLanguageCorrection = true
-        let handler = VNImageRequestHandler(data: image)
-        try handler.perform([request])
-        var remaining = 2000
-        var lines: [String] = []
-        for observation in request.results ?? [] {
-            guard let text = observation.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !text.isEmpty, remaining > 0 else { continue }
-            let line = String(text.prefix(remaining))
-            lines.append(line)
-            remaining -= line.count
-        }
-        return lines
+        let request = VisionRecognition.makeTextRequest()
+        try VNImageRequestHandler(data: image).perform([request])
+        return VisionRecognition.textLines(request)
     }
 }

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-bundle="${1:-$PWD/build/Photo Atlas 0.4.7.app}"
+bundle="${1:-$PWD/build/Photo Atlas 0.4.9.app}"
 [[ "$bundle" = /* ]] || bundle="$PWD/$bundle"
 executable="$bundle/Contents/MacOS/PhotoAtlasApp"
 if [[ -f "$executable" ]] && /usr/sbin/lsof -t "$executable" >/dev/null 2>&1; then
@@ -25,14 +25,13 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Photo Atlas</string>
 <key>CFBundleDisplayName</key><string>Photo Atlas</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.4.7</string>
-<key>CFBundleVersion</key><string>13</string>
+<key>CFBundleShortVersionString</key><string>0.4.9</string>
+<key>CFBundleVersion</key><string>15</string>
 <key>CFBundleIconFile</key><string>PhotoAtlas</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAppleEventsUsageDescription</key><string>Photo Atlas 需要控制照片应用，以读取及写入您确认的照片元数据。</string>
 <key>NSPhotoLibraryUsageDescription</key><string>Photo Atlas 需要读取照片图库，以显示统计并在您选择时整理照片。</string>
-<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST
 codesign --force --deep --sign - "$bundle"

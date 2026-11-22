@@ -19,7 +19,16 @@ import Photos
 
     var canResume: Bool {
         guard let progress else { return false }
-        return !workerRunning && (progress.outstanding > 0 || progress.uncertainWrites > 0)
+        return !workerRunning && (outstanding(progress) > 0 || progress.uncertainWrites > 0)
+    }
+
+    var canRetryUnrecognized: Bool {
+        guard let progress else { return false }
+        return !workerRunning && !progress.enabled && progress.skipped + progress.retriedPending > 0
+    }
+
+    private func outstanding(_ progress: ScanProgress) -> Int {
+        progress.outstanding
     }
 
     var status: String {
@@ -28,7 +37,7 @@ import Photos
         if noRecentProgress { return "较长时间没有新结果，后台正在重试" }
         if workerRunning { return progress?.enabled == true ? "正在扫描" : "正在保存后暂停" }
         if (progress?.uncertainWrites ?? 0) > 0 { return "有写入需要核验" }
-        if progress?.outstanding == 0 { return "队列空闲" }
+        if let progress, outstanding(progress) == 0 { return "队列空闲" }
         return "已暂停，可继续"
     }
 
@@ -44,8 +53,7 @@ import Photos
             let modified = try? FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent("worker-heartbeat").path)[.modificationDate] as? Date
             waitingForOperation = supervisor && worker && progress?.enabled == true && (modified.map { Date().timeIntervalSince($0) > 300 } ?? false)
             if let progress, progress.enabled && workerRunning {
-                let verified = try store.statistics().verifiedWrites
-                let key = "\(progress.done):\(progress.indexed):\(verified)"
+                let key = "\(progress.done):\(progress.indexed):\(progress.verifiedWrites):\(progress.pendingLocationWrites)"
                 if key != lastProgressKey { lastProgressKey = key; lastProgressTime = Date() }
                 noRecentProgress = Date().timeIntervalSince(lastProgressTime) > 600
             } else {
@@ -97,8 +105,13 @@ import Photos
     }
 
     func restoreIfNeeded() {
-        guard !AppEnvironment.isUITest, (try? Store(url: database).scanEnabled()) == true else { return }
-        startWorker()
+        guard !AppEnvironment.isUITest else { return }
+        do {
+            let store = try Store(url: database)
+            try store.enqueueCachedLocationWrites()
+            refresh()
+            if try store.scanEnabled() { startWorker() }
+        } catch { message = "无法准备地点补写任务，请检查本机数据。" }
     }
 
     private func startWorker() {
@@ -140,6 +153,16 @@ import Photos
         } catch { message = "暂停请求未保存，请重试。" }
     }
 
+    func retryUnrecognized() {
+        guard !AppEnvironment.isUITest, canRetryUnrecognized else { return }
+        do {
+            let count = try Store(url: database).retryUnrecognizedPhotos()
+            message = "已重新排队 \(count) 张照片。"
+            refresh()
+            if count > 0 { resume() }
+        } catch { message = "无法重新排队，请检查磁盘状态后重试。" }
+    }
+
     func report(_ value: String) { message = value }
 
     private func finished(status: Int32) {
@@ -162,7 +185,11 @@ import Photos
                 if (progress?.uncertainWrites ?? 0) > 0 {
                     message = "后台已停止，有写入需要核验，请在照片浏览中检查；不会自动重试。"
                 } else {
-                    message = progress?.outstanding == 0 ? "本轮队列已处理完成。可在处理记录查看结果。" : "后台已暂停，识别结果和队列已保留。"
+                    if let progress, outstanding(progress) == 0 {
+                        message = "本轮队列已处理结束。可在处理记录查看结果。"
+                    } else {
+                        message = "后台已暂停，识别结果和队列已保留。"
+                    }
                 }
             case 2: message = "后台进程无法访问照片。队列已保留，请检查系统照片权限。"
             case 4: message = "已有后台进程正在处理队列。"
@@ -180,7 +207,7 @@ struct ScanMenu: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Photo Atlas · \(scan.status)").font(.headline)
-            Text("已生成 \(scan.progress?.done ?? 0) · 待识别 \(scan.progress?.pending ?? 0)")
+            Text("已识别 \((scan.progress?.done ?? 0) - (scan.progress?.unclassified ?? 0)) · 待识别 \(scan.progress?.pending ?? 0)")
             Text(scan.message).font(.caption)
             Divider()
             Button("暂停扫描") { scan.pause() }.disabled(!scan.workerRunning)

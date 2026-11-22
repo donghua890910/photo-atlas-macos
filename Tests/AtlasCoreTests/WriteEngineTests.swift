@@ -161,6 +161,32 @@ final class WriteEngineTests: XCTestCase {
         XCTAssertEqual(try store.result(assetID: "photo")?.writeState, .needsVerification)
     }
 
+    func testCombinedWriteUsesAdapterReadbackForAnApprovedSnapshot() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("atlas.sqlite")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = try Store(url: url), photo = TestPhoto()
+        try store.cache(assetID: "photo", description: "AI说明", keywords: ["新词"], sensitive: false)
+        try store.approveWrite(assetID: "photo", description: "原说明", keywords: ["原词"])
+        let engine = try WriteEngine(url: url, read: { _ in
+            XCTFail("A successful combined write already contains the readback")
+            throw StoreError.invalidTransition
+        }, writeAndReadBack: { id, before, description, keywords in
+            XCTAssertEqual(id, "photo")
+            XCTAssertEqual(before.id, id)
+            XCTAssertEqual(before.description, "原说明")
+            XCTAssertEqual(before.keywords, ["原词"])
+            await photo.write(description: description, keywords: keywords)
+            return await photo.read()
+        }, clock: { 100 })
+
+        let step = await engine.runOne()
+        XCTAssertEqual(step, .completed)
+        XCTAssertEqual(try store.result(assetID: "photo")?.writeState, .verified)
+        XCTAssertEqual(try store.writeReceipt(assetID: "photo")?.addedKeywords, ["新词"])
+        let writes = await photo.count()
+        XCTAssertEqual(writes, 1)
+    }
+
     func testWriteTimeoutIsResolvedByReadbackWithoutRepeatingWrite() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("atlas.sqlite")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
