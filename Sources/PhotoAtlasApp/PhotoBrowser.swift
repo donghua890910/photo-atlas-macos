@@ -10,6 +10,7 @@ struct PhotoBrowser: View {
     @State private var total = 0
     @State private var selection: String?
     @State private var result: CachedResult?
+    @State private var recognitionSuggestion: AIResult?
     @State private var legacy: LegacySuggestion?
     @State private var receipt: WriteReceipt?
     @State private var writeQueued = false
@@ -88,6 +89,20 @@ struct PhotoBrowser: View {
                             .foregroundStyle(.orange)
                     }
                 }
+                if let recognitionSuggestion {
+                    GroupBox("新识别建议") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(recognitionSuggestion.description).textSelection(.enabled)
+                            Text(recognitionSuggestion.keywords.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                            Button("复制建议说明") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(recognitionSuggestion.description, forType: .string)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
                 if result == nil, let legacy {
                     Label("发现可能匹配的旧版结果", systemImage: "clock.arrow.circlepath").font(.headline)
                     Text("旧记录按资源编号匹配，请确认照片和内容；尚未认定为写入成功。")
@@ -97,12 +112,13 @@ struct PhotoBrowser: View {
                     if legacy.result.sensitive { Label("可能包含敏感内容", systemImage: "lock.shield").foregroundStyle(.orange) }
                     Button("采用旧结果并审核") { useLegacy(legacy) }.disabled(working)
                 }
-                Button(working ? "正在处理…" : (result == nil ? "识别选中照片" : "已保存识别结果")) {
+                Button(working ? "正在处理…" : (result == nil ? "识别选中照片" : "重新识别并预览")) {
                     guard let selection else { return }
-                    Task { await analyze(selection) }
+                    let previewOnly = result != nil
+                    Task { await analyze(selection, previewOnly: previewOnly) }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(selection == nil || working || result != nil)
+                .disabled(selection == nil || working)
                 if let result, result.writeState != .blocked {
                     if result.writeState == .pending {
                         Button("禁止写入这张照片") { showPrivacyConfirmation = true }.disabled(working)
@@ -348,6 +364,7 @@ struct PhotoBrowser: View {
     }
 
     @MainActor private func loadCached(_ id: String) {
+        recognitionSuggestion = nil
         do {
             let db = try store()
             result = try db.result(assetID: id)
@@ -637,22 +654,30 @@ struct PhotoBrowser: View {
         }
     }
 
-    @MainActor private func analyze(_ id: String) async {
+    @MainActor private func analyze(_ id: String, previewOnly: Bool) async {
         guard photosAllowed() else { return }
         working = true
+        recognitionSuggestion = nil
         defer { working = false }
         do {
             let db = try store()
-            if let cached = try db.result(assetID: id) {
+            if !previewOnly, let cached = try db.result(assetID: id) {
                 if selection == id { result = cached; message = "使用已保存的结果，无需重复识别。" }
                 return
             }
-            guard let image = await LocalPreview.jpeg(id: id, size: 1536) else {
+            guard let image = await LocalPreview.jpeg(id: id, size: previewOnly ? 2048 : 1536) else {
                 if selection == id { message = "无法取得照片预览，请检查照片权限或 iCloud 连接后重试。" }
                 return
             }
             if selection == id { message = "正在本机识别，请稍候…" }
             let output = try await VisionRecognition.analyzeInHelper(image: image, executable: AppEnvironment.workerExecutable)
+            if previewOnly {
+                if selection == id {
+                    recognitionSuggestion = output
+                    message = "重新识别已完成，可以对比已保存的说明。"
+                }
+                return
+            }
             try db.cache(assetID: id, description: output.description, keywords: output.keywords, sensitive: output.sensitive, category: output.category)
             if selection == id {
                 result = try db.result(assetID: id)

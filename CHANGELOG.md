@@ -4,6 +4,9 @@
 
 ### 中文
 
+- 按需检测人物和猫狗，在说明中加入有依据的主体数量和位置，优先写出可辨认的画面细节。
+- 支持繁体中文 OCR。已有结果可使用「重新识别并预览」生成建议，供对比或复制。
+
 - 使用 macOS Vision 在本机识别画面标签和中英文文字。批量扫描与单张识别无需下载模型。
 - 识别、GPS 地点查询和写回各自推进。最多同时请求两张预览，iCloud 预览超时后重新排队。
 - 使用同一次 Photos 脚本调用执行写前比对、写入和读回。保留原始快照及不确定写入的核验流程。
@@ -11,6 +14,9 @@
 - 扫描页分别显示识别、GPS 和写回进度，并列出待核验、待补地点及识别重试。
 
 ### English
+
+- Detect people, cats, and dogs when relevant, and describe observed subject counts, positions, and specific visual details.
+- Recognize Traditional Chinese text. Preview a fresh description for a previously indexed photo and copy it for review.
 
 - Use macOS Vision on-device for image labels and Chinese and English text in both batch and single-photo recognition.
 - Run recognition, GPS lookup, and writeback independently. Keep at most two previews in flight and retry timed-out iCloud previews.

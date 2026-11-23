@@ -19,7 +19,7 @@ Photo Atlas uses macOS Vision to recognize image labels and Chinese and English 
 
 ### 功能
 
-- 本地 AI 生成中文照片说明和关键词，包含图片中的可见文字及敏感内容。
+- 在本机生成中文照片说明和关键词，按需检测主体的数量和位置，识别简体中文、繁体中文和英文可见文字。已保存结果可重新识别并预览。
 - 自动扫描并写入 Apple Photos，支持暂停、继续以及写入后的回读核验。
 - 保存原始元数据快照，支持对具有回执的写入撤销新增关键词。
 - 匹配照片当前 GPS 与 Photos 本地地址缓存，追加城市和地区关键词。已写回的照片可补地点。照片浏览支持查看地点和可选的人物候选。
@@ -37,9 +37,9 @@ xcode-select --install
 Scripts/build-app.sh
 ```
 
-构建完成后打开 `build/Photo Atlas 0.4.9.app`，按系统提示授权照片访问与照片自动化。在「智能扫描」选择范围后启动，已有队列可点击「继续已有队列」。也可运行 `Scripts/package-dmg.sh` 制作安装镜像。
+构建完成后打开 `build/Photo Atlas 0.4.10.app`，按系统提示授权照片访问与照片自动化。在「智能扫描」选择范围后启动，已有队列可点击「继续已有队列」。也可运行 `Scripts/package-dmg.sh` 制作安装镜像。
 
-### 0.4.9 扫描与写回
+### 0.4.10 扫描与写回
 
 - 照片识别最多同时处理两张，地点查询和写回可以独立推进。写回保留原始快照和写后核验。
 - 扫描页分别显示识别、GPS 地点和写回进度，待核验及待补地点均有独立统计。
@@ -57,7 +57,7 @@ AI 结果和照片原始元数据快照存放在当前用户的 `~/Library/Appli
 
 ### Features
 
-- Generate Chinese captions and keywords with a local vision model, including visible text and sensitive content.
+- Generate Chinese captions and keywords on-device. Detect subject counts and positions when relevant, read Simplified Chinese, Traditional Chinese, and English text, and preview a fresh description for an indexed photo.
 - Scan and write to Apple Photos automatically, pause and resume the queue, and verify writes by reading metadata back.
 - Keep original metadata snapshots and undo added keywords when a write receipt is available.
 - Match the photo’s current GPS coordinates to cached Photos place names and add city and region keywords, including to previously written photos. View location and optional person suggestions in the photo browser.
@@ -75,9 +75,9 @@ xcode-select --install
 Scripts/build-app.sh
 ```
 
-Open `build/Photo Atlas 0.4.9.app` and grant Photos and automation access when prompted. Choose a scan scope in the scan view, or resume an existing queue. Run `Scripts/package-dmg.sh` to create a disk image.
+Open `build/Photo Atlas 0.4.10.app` and grant Photos and automation access when prompted. Choose a scan scope in the scan view, or resume an existing queue. Run `Scripts/package-dmg.sh` to create a disk image.
 
-### Scanning and writeback in 0.4.9
+### Scanning and writeback in 0.4.10
 
 - Recognition processes up to two photos at once. Location lookup and writeback progress independently. Writes keep the original snapshot and verify the result.
 - Smart Scan shows separate stages for recognition, GPS location, and writeback, including outstanding verification and location updates.
