@@ -366,6 +366,9 @@ public final class Store {
                 );
                 CREATE INDEX IF NOT EXISTS automatic_location_pending ON automatic_location_writes(completed);
                 CREATE INDEX IF NOT EXISTS location_candidates_status ON location_candidates(status);
+                CREATE INDEX IF NOT EXISTS results_pending_write ON results(asset_id) WHERE write_state='pending';
+                CREATE INDEX IF NOT EXISTS tasks_ai_pending_retry ON tasks(next_attempt)
+                    WHERE kind='ai' AND state='pending' AND next_attempt>0;
                 CREATE INDEX IF NOT EXISTS tasks_ready_fair ON tasks(state, priority DESC, attempts, id);
                 """)
             try execute("CREATE INDEX IF NOT EXISTS tasks_ready_by_kind ON tasks(kind, state, priority DESC, attempts, id)")
@@ -893,10 +896,11 @@ public final class Store {
 
     public func scanProgress() throws -> ScanProgress {
         let stmt = try prepare("""
-            SELECT coalesce(sum(state='pending'),0),coalesce(sum(state='running'),0),
-                   coalesce(sum(state='done'),0),coalesce(sum(state='no_local_preview'),0),
-                   coalesce(sum(state='pending' AND next_attempt>0),0)
-            FROM tasks WHERE kind='ai'
+            SELECT (SELECT count(*) FROM tasks WHERE kind='ai' AND state='pending'),
+                   (SELECT count(*) FROM tasks WHERE kind='ai' AND state='running'),
+                   (SELECT count(*) FROM tasks WHERE kind='ai' AND state='done'),
+                   (SELECT count(*) FROM tasks WHERE kind='ai' AND state='no_local_preview'),
+                   (SELECT count(*) FROM tasks WHERE kind='ai' AND state='pending' AND next_attempt>0)
             """)
         defer { sqlite3_finalize(stmt) }
         guard sqlite3_step(stmt) == SQLITE_ROW else { throw dbError() }

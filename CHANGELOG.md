@@ -4,6 +4,8 @@
 
 ### 中文
 
+- 优化待写回候选查询和扫描页进度统计。包含 36,000 条写回请求的合成队列中，完整进度查询中位数由 11.3 ms 降至 4.4 ms（有可写回照片的样例）。该结果只反映本机数据库查询。
+
 - 按需检测人物和猫狗，在说明中加入有依据的主体数量和位置，优先写出可辨认的画面细节。
 - 支持繁体中文 OCR。已有结果可使用「重新识别并预览」生成建议，供对比或复制。
 
@@ -14,6 +16,8 @@
 - 扫描页分别显示识别、GPS 和写回进度，并列出待核验、待补地点及识别重试。
 
 ### English
+
+- Use targeted indexes for automatic-write selection and scan progress counts. With 36,000 synthetic write requests and eligible photos, median scan progress queries fell from 11.3 ms to 4.4 ms. This measures local database queries.
 
 - Detect people, cats, and dogs when relevant, and describe observed subject counts, positions, and specific visual details.
 - Recognize Traditional Chinese text. Preview a fresh description for a previously indexed photo and copy it for review.
