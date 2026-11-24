@@ -159,6 +159,78 @@ final class WriteEngineTests: XCTestCase {
         XCTAssertTrue(outstanding)
     }
 
+    func testTimedOutPhotosYieldToUntouchedWritesEvenAfterRestart() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("atlas.sqlite")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = try Store(url: url)
+        let photo = AvailablePhoto()
+        let batch = ["first-timeout", "second-timeout", "third-timeout", "available"]
+        for id in batch {
+            try store.cache(assetID: id, description: "说明", keywords: ["新关键词"], sensitive: false)
+        }
+        try store.enqueueAIAssets(batch, priority: 10, automaticallyWrite: true)
+        try store.setScanEnabled(true)
+
+        let unavailable: @Sendable (String) async throws -> PhotoMetadata = { _ in throw URLError(.timedOut) }
+        let failWrite: @Sendable (String, PhotoMetadata, String, [String]) async throws -> Void = { _, _, _, _ in
+            XCTFail("A read timeout must not begin a write")
+        }
+        for (index, id) in batch.dropLast().enumerated() {
+            let now = Int64(100 + 25 * index)
+            // A new engine loses its in-memory cooldown, as on a worker restart.
+            let engine = try WriteEngine(url: url, read: unavailable, write: failWrite, clock: { now })
+            XCTAssertEqual(try store.nextAutomaticWrite(), id)
+            let outcome = await engine.runOne()
+            XCTAssertEqual(outcome, .skipped)
+            XCTAssertNil(try store.snapshot(assetID: id))
+        }
+
+        let engine = try WriteEngine(url: url, read: { id in
+            guard id == "available" else { throw URLError(.timedOut) }
+            return await photo.read()
+        }, write: { _, _, _, words in await photo.write(keywords: words) }, clock: { 175 })
+        let prepared = await engine.runOne()
+        let verified = await engine.runOne()
+        XCTAssertEqual(prepared, .completed)
+        XCTAssertEqual(verified, .completed)
+        XCTAssertEqual(try store.result(assetID: "available")?.writeState, .verified)
+        XCTAssertEqual(try store.scanProgress().pendingWrites, 3)
+    }
+
+    func testLocationReadTimeoutYieldsToTheNextPhoto() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("atlas.sqlite")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = try Store(url: url)
+        let unavailable = "A1B2C3D4-1111-4222-8333-123456789ABC/L0/001"
+        let available = "B1C2D3A4-1111-4222-8333-123456789ABC/L0/001"
+        for id in [unavailable, available] {
+            try store.cache(assetID: id, description: "识别说明", keywords: ["新词"], sensitive: false)
+            try store.saveSnapshot(assetID: id, description: "原说明", keywords: ["原词"])
+            try store.beginWrite(assetID: id)
+            try store.confirmWrite(assetID: id, description: "原说明", keywords: ["原词", "新词"])
+            try store.recordLocationCandidates(assetID: id, value: LocationCandidates(status: .localAddress, keywords: ["中国"]))
+        }
+        try store.enqueueCachedLocationWrites()
+        try store.setScanEnabled(true)
+        XCTAssertEqual(try store.nextAutomaticLocationWrite(), unavailable)
+
+        let engine = try WriteEngine(url: url, read: { id in
+            if id == unavailable { throw URLError(.timedOut) }
+            return PhotoMetadata(id: id, description: "原说明", keywords: ["原词", "新词"])
+        }, writeAndReadBack: { id, before, description, keywords in
+            PhotoMetadata(id: id, description: description, keywords: before.keywords + keywords)
+        }, clock: { 100 })
+        let timedOut = await engine.runOneLocation()
+        XCTAssertEqual(timedOut, .skipped)
+        XCTAssertNil(try store.latestLocationOperation(assetID: unavailable))
+        XCTAssertEqual(try store.nextAutomaticLocationWrite(), available)
+
+        let verified = await engine.runOneLocation()
+        XCTAssertEqual(verified, .completed)
+        XCTAssertEqual(try store.latestLocationOperation(assetID: available)?.state, "verified")
+        XCTAssertEqual(try store.nextAutomaticLocationWrite(), unavailable)
+    }
+
     func testExpiredTokenCannotCommitReceiptOrCompletion() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("atlas.sqlite")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

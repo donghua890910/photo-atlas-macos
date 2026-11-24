@@ -37,10 +37,11 @@ xcode-select --install
 Scripts/build-app.sh
 ```
 
-构建完成后打开 `build/Photo Atlas 0.4.11.app`，按系统提示授权照片访问与照片自动化。在「智能扫描」选择范围后启动，已有队列可点击「继续已有队列」。也可运行 `Scripts/package-dmg.sh` 制作安装镜像。
+构建完成后打开 `build/Photo Atlas 0.4.12.app`，按系统提示授权照片访问与照片自动化。在「智能扫描」选择范围后启动，已有队列可点击「继续已有队列」。也可运行 `Scripts/package-dmg.sh` 制作安装镜像。
 
-### 0.4.11 扫描与写回
+### 0.4.12 扫描与写回
 
+- 读取 Photos 元数据超时的照片会移到队尾并延迟重试，让其余可读照片继续写回。
 - 单张识别与批量扫描的有效结果均自动排队写回。此版本启动时会补排未入队的现有有效结果。
 - 新说明可按画面区域描述人物数量，并在有足够证据时单列服饰和装备。
 - 照片识别最多同时处理两张，地点查询和写回可以独立推进。写回保留原始快照和写后核验。
@@ -77,10 +78,11 @@ xcode-select --install
 Scripts/build-app.sh
 ```
 
-Open `build/Photo Atlas 0.4.11.app` and grant Photos and automation access when prompted. Choose a scan scope in the scan view, or resume an existing queue. Run `Scripts/package-dmg.sh` to create a disk image.
+Open `build/Photo Atlas 0.4.12.app` and grant Photos and automation access when prompted. Choose a scan scope in the scan view, or resume an existing queue. Run `Scripts/package-dmg.sh` to create a disk image.
 
-### Scanning and writeback in 0.4.11
+### Scanning and writeback in 0.4.12
 
+- Photos metadata read timeouts move those photos to the back of the queue and delay their retry while readable photos proceed.
 - Single-photo and batch recognition automatically queue usable results. On startup, this version queues existing eligible results that were never queued.
 - Captions can describe where subjects are in the frame and list clothing and equipment detected near people.
 - Recognition processes up to two photos at once. Location lookup and writeback progress independently. Writes keep the original snapshot and verify the result.

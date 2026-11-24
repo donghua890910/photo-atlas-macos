@@ -809,6 +809,23 @@ public final class Store {
         return try automaticWriteCandidate(skipping: skipping)
     }
 
+    enum AutomaticWriteQueue: String {
+        case recognition = "automatic_writes"
+        case location = "automatic_location_writes"
+    }
+
+    /// Keep an unreadable photo pending but let earlier untried photos proceed after a restart.
+    func moveAutomaticWriteToEnd(assetID: String, queue: AutomaticWriteQueue) throws {
+        let table = queue.rawValue
+        let stmt = try prepare("""
+            UPDATE \(table) SET rowid=(SELECT max(rowid)+1 FROM \(table))
+            WHERE asset_id=? AND rowid<(SELECT max(rowid) FROM \(table))
+            """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(assetID, to: stmt, at: 1)
+        try stepDone(stmt)
+    }
+
     public func enqueuePendingRecognitionWrites() throws {
         try enqueuePendingRecognitionWrites(assetID: nil)
     }

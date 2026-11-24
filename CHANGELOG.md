@@ -4,6 +4,8 @@
 
 ### 中文
 
+- 修复写入前多张照片读取超时可能卡住整条队列的问题。AI 和地点写回会将读取失败的照片移到队尾，后台重启后仍保留排队顺序。
+
 - 取消单张照片识别后的写入确认。有效结果自动排队，启动时补排现有待写结果。
 - 处理记录区分待写回、暂无识别结果和写后待核验。可用更清晰的预览重新识别暂无结果的照片。
 - 按画面区域汇报人物或猫狗数量。对合适的人物区域补充识别，写出高置信的头盔、外套等细节。
@@ -20,6 +22,8 @@
 - 扫描页分别显示识别、GPS 和写回进度，并列出待核验、待补地点及识别重试。
 
 ### English
+
+- Move photos that fail metadata reads to the end of the AI and location writeback queues. The updated order survives a worker restart.
 
 - Automatically queue usable single-photo results and backfill eligible existing results on startup.
 - Distinguish pending writeback, unavailable recognition, and write verification in the history. Retry individual photos with a larger preview.

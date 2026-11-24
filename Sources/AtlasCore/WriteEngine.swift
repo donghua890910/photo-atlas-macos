@@ -120,8 +120,7 @@ public actor WriteEngine {
             guard before.id == id else { throw StoreError.invalidTransition }
             try Task.checkCancellation()
         } catch {
-            locationRetryAfter[id] = now <= Int64.max - 60 ? now + 60 : Int64.max
-            return .skipped
+            return deferMetadataRead(id, queue: .location)
         }
         let operation: PeopleWriteOperation
         do {
@@ -158,23 +157,36 @@ public actor WriteEngine {
             guard let candidate = try store.nextAutomaticWrite(skipping: Set(retryAfter.keys)) else { return .idle }
             id = candidate
         } catch { return .unavailable }
+        let before: PhotoMetadata
         do {
-            let before = try await read(id)
+            before = try await read(id)
             guard before.id == id else { throw StoreError.invalidTransition }
             try Task.checkCancellation()
-            let location = try? await readLocation?(id)
-            do {
-                try store.approveWrite(assetID: id, description: before.description, keywords: before.keywords,
-                                       automatic: true, currentLocation: location, useCachedLocation: readLocation == nil)
-            } catch StoreError.invalidTransition {
-                // Pause, a privacy decision, or another write can win while Photos is being read.
-                return .skipped
-            }
-            return .completed
         } catch {
-            guard !Task.isCancelled else { return .deferred }
-            retryAfter[id] = now <= Int64.max - 60 ? now + 60 : Int64.max
-            return .skipped
+            return deferMetadataRead(id, queue: .recognition)
         }
+        let location = try? await readLocation?(id)
+        do {
+            try store.approveWrite(assetID: id, description: before.description, keywords: before.keywords,
+                                   automatic: true, currentLocation: location, useCachedLocation: readLocation == nil)
+            return .completed
+        } catch StoreError.invalidTransition {
+            // Pause, a privacy decision, or another write can win while Photos is being read.
+            return .skipped
+        } catch { return .unavailable }
+    }
+
+    private func deferMetadataRead(_ id: String, queue: Store.AutomaticWriteQueue) -> WorkerStep {
+        guard !Task.isCancelled else { return .deferred }
+        do { try store.moveAutomaticWriteToEnd(assetID: id, queue: queue) }
+        catch { return .unavailable }
+
+        let finishedAt = clock()
+        let retryAt = finishedAt <= Int64.max - 60 ? finishedAt + 60 : Int64.max
+        switch queue {
+        case .recognition: retryAfter[id] = retryAt
+        case .location: locationRetryAfter[id] = retryAt
+        }
+        return .skipped
     }
 }
