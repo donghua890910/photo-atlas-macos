@@ -108,10 +108,11 @@ import Photos
         guard !AppEnvironment.isUITest else { return }
         do {
             let store = try Store(url: database)
+            try store.enqueuePendingRecognitionWrites()
             try store.enqueueCachedLocationWrites()
             refresh()
             if try store.scanEnabled() { startWorker() }
-        } catch { message = "无法准备地点补写任务，请检查本机数据。" }
+        } catch { message = "无法准备后台写入任务，请检查本机数据。" }
     }
 
     private func startWorker() {

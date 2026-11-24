@@ -23,6 +23,60 @@ private actor AvailablePhoto {
 }
 
 final class WriteEngineTests: XCTestCase {
+    func testExistingResultsAreQueuedWithoutApprovalAndPreserveExclusions() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("atlas.sqlite")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = try Store(url: url)
+        try store.cache(assetID: "photo", description: "说明", keywords: ["细节"], sensitive: false)
+        try store.cache(assetID: "legacy", description: "旧记录", keywords: ["风景"], sensitive: false, origin: "legacy:file:1")
+        try store.cache(assetID: "weak", description: "暂无可识别内容", keywords: ["无可用识别结果"],
+                        sensitive: false, category: VisionRecognition.reviewCategory)
+        try store.cache(assetID: "blocked", description: "私人照片", keywords: ["照片"], sensitive: false)
+        try store.markPendingSensitive(assetID: "blocked")
+
+        try store.enqueuePendingRecognitionWrites()
+        try store.enqueuePendingRecognitionWrites()
+        try store.setScanEnabled(true)
+
+        XCTAssertTrue(try store.hasQueuedWrite(assetID: "photo"))
+        XCTAssertEqual(try store.nextAutomaticWrite(), "photo")
+        XCTAssertNil(try store.nextAutomaticWrite(skipping: ["photo"]))
+        XCTAssertEqual(try store.scanProgress().pendingWrites, 1)
+
+        let engine = try WriteEngine(url: url, read: { id in
+            PhotoMetadata(id: id, description: "", keywords: ["原词"])
+        }, writeAndReadBack: { id, before, description, keywords in
+            PhotoMetadata(id: id, description: description, keywords: before.keywords + keywords)
+        })
+        let prepared = await engine.runOne()
+        let written = await engine.runOne()
+        XCTAssertEqual(prepared, .completed)
+        XCTAssertEqual(written, .completed)
+        XCTAssertEqual(try store.result(assetID: "photo")?.writeState, .verified)
+    }
+
+    func testSinglePhotoRecognitionQueuesSafeResultsAndReplacesAnEmptyResult() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("atlas.sqlite")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = try Store(url: url)
+        let weak = VisionRecognition.makeResult(labels: [], lines: [])
+        let recognized = VisionRecognition.makeResult(labels: [("airplane", 0.95)], lines: [])
+
+        try store.cacheRecognitionAndQueueWrite(assetID: "weak", output: weak)
+        XCTAssertFalse(try store.hasQueuedWrite(assetID: "weak"))
+        XCTAssertTrue(try store.records(filter: .unrecognized).first?.hasNoRecognitionContent == true)
+        XCTAssertEqual(try store.records(filter: .pending).count, 0)
+        try store.cacheRecognitionAndQueueWrite(assetID: "weak", output: recognized, replacingEmpty: true)
+        XCTAssertTrue(try store.hasQueuedWrite(assetID: "weak"))
+        XCTAssertEqual(try store.result(assetID: "weak")?.category, "飞机")
+        XCTAssertThrowsError(try store.cacheRecognitionAndQueueWrite(assetID: "weak", output: recognized, replacingEmpty: true))
+
+        try store.cacheRecognitionAndQueueWrite(assetID: "new", output: recognized)
+        XCTAssertTrue(try store.hasQueuedWrite(assetID: "new"))
+        try store.markPendingSensitive(assetID: "new")
+        XCTAssertFalse(try store.hasQueuedWrite(assetID: "new"))
+    }
+
     func testScanWritesSelectedSensitiveResultAndRespectsManualProhibition() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("atlas.sqlite")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

@@ -12,7 +12,7 @@ import AtlasCore
             let first = "00000000-0000-4000-8000-000000000001/L0/001"
             let second = "00000000-0000-4000-8000-000000000002/L0/001"
             let third = "00000000-0000-4000-8000-000000000003/L0/001"
-            try store.cache(assetID: first, description: "模拟队列照片，等待审核后的后台写入。", keywords: ["模拟标签"], sensitive: false, origin: "ui_fixture")
+            try store.cache(assetID: first, description: "模拟队列照片，等待后台写入。", keywords: ["模拟标签"], sensitive: false, origin: "ui_fixture")
             try store.approveWrite(assetID: first, description: "模拟原说明", keywords: ["模拟原词"])
             try store.recordPersonCandidates(assetID: first, names: ["模拟人物"])
             try store.recordLocationCandidates(assetID: first, value: LocationCandidates(status: .localAddress, keywords: ["模拟城市"]))

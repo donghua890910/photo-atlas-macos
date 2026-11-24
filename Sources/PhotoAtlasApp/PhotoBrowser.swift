@@ -25,9 +25,8 @@ struct PhotoBrowser: View {
     @State private var showPeopleUndoConfirmation = false
     @State private var showLocationConfirmation = false
     @State private var showLocationUndoConfirmation = false
-    @State private var message = "选择照片后，可以使用本地 AI 生成待审核结果。"
+    @State private var message = "选择照片后，可在本机识别并自动写入。"
     @State private var working = false
-    @State private var showWriteConfirmation = false
     @State private var showUndoConfirmation = false
     @State private var showEditor = false
     @State private var draftDescription = ""
@@ -65,8 +64,8 @@ struct PhotoBrowser: View {
             }.frame(minWidth: 380)
             ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("AI 人工审核").font(.title2.bold())
-                if let selection { Thumbnail(id: selection, fit: true).id(selection).frame(maxWidth: 320).accessibilityLabel("当前审核照片预览") }
+                Text("照片识别与写入").font(.title2.bold())
+                if let selection { Thumbnail(id: selection, fit: true).id(selection).frame(maxWidth: 320).accessibilityLabel("选中照片预览") }
                 Text(message).foregroundStyle(.secondary)
                 if let result {
                     if result.origin.hasPrefix("legacy:") {
@@ -75,15 +74,17 @@ struct PhotoBrowser: View {
                     }
                     Text("照片说明").font(.headline)
                     Text(result.description).textSelection(.enabled)
-                    if let category = result.category, !category.isEmpty {
+                    if let category = result.category, !category.isEmpty, !result.hasNoRecognitionContent {
                         Text("分类：\(category)").font(.callout).foregroundStyle(.secondary)
                     }
-                    if result.needsRecognitionReview && result.writeState == .pending {
-                        Label("请编辑说明和关键词后再审核写入。", systemImage: "exclamationmark.circle")
+                    if result.hasNoRecognitionContent && result.writeState == .pending {
+                        Label("暂无可写入的识别内容，可用更清晰的预览重试。", systemImage: "exclamationmark.circle")
                             .font(.callout).foregroundStyle(.secondary)
                     }
-                    Text("关键词").font(.headline)
-                    Text(result.keywords.joined(separator: " · ")).textSelection(.enabled)
+                    if !result.hasNoRecognitionContent || result.writeState == .verified {
+                        Text("关键词").font(.headline)
+                        Text(result.keywords.joined(separator: " · ")).textSelection(.enabled)
+                    }
                     if result.sensitive {
                         Label(manualPrivacy ? "已手动禁止写入" : "可能包含敏感内容", systemImage: "lock.shield")
                             .foregroundStyle(.orange)
@@ -112,10 +113,9 @@ struct PhotoBrowser: View {
                     if legacy.result.sensitive { Label("可能包含敏感内容", systemImage: "lock.shield").foregroundStyle(.orange) }
                     Button("采用旧结果并审核") { useLegacy(legacy) }.disabled(working)
                 }
-                Button(working ? "正在处理…" : (result == nil ? "识别选中照片" : "重新识别并预览")) {
+                Button(working ? "正在处理…" : recognitionButtonTitle) {
                     guard let selection else { return }
-                    let previewOnly = result != nil
-                    Task { await analyze(selection, previewOnly: previewOnly) }
+                    Task { await analyze(selection) }
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(selection == nil || working)
@@ -123,17 +123,20 @@ struct PhotoBrowser: View {
                     if result.writeState == .pending {
                         Button("禁止写入这张照片") { showPrivacyConfirmation = true }.disabled(working)
                         if writeQueued {
-                            Label("已审核，等待后台写入", systemImage: "clock")
+                            Label("已排队，等待后台写入", systemImage: "clock")
                             Button("刷新写入状态") { if let selection { loadCached(selection) } }.disabled(working)
+                        } else if !result.hasNoRecognitionContent {
+                            Button("编辑说明和关键词") {
+                                draftDescription = result.description
+                                draftKeywords = result.keywords.joined(separator: "，")
+                                editError = ""
+                                showEditor = true
+                            }.disabled(working)
+                            Button("加入写入队列") {
+                                guard let selection else { return }
+                                Task { await queueSelected(selection) }
+                            }.disabled(working)
                         }
-                        Button("编辑说明和关键词") {
-                            draftDescription = result.description
-                            draftKeywords = result.keywords.joined(separator: "，")
-                            editError = ""
-                            showEditor = true
-                        }.disabled(working || writeQueued)
-                        Button("审核后写入照片") { showWriteConfirmation = true }
-                            .disabled(working || writeQueued)
                     } else if result.writeState == .writing || result.writeState == .needsVerification {
                         Button("核验上次写入") {
                             guard let selection else { return }
@@ -300,18 +303,6 @@ struct PhotoBrowser: View {
                     Button("保存") { saveEdit() }.buttonStyle(.borderedProminent)
                 }
             }.padding(24).frame(width: 520)
-        }
-        .confirmationDialog("写入这张照片？", isPresented: $showWriteConfirmation) {
-            Button("确认写入") {
-                guard let selection else { return }
-                Task { await writeSelected(selection) }
-            }
-            Button("确认并交给后台写入") {
-                guard let selection else { return }
-                Task { await queueSelected(selection) }
-            }
-        } message: {
-            Text("将追加显示的关键词；仅当原说明为空时写入 AI 说明。请先确认识别结果准确。")
         }
         .confirmationDialog("禁止写入这张照片？", isPresented: $showPrivacyConfirmation) {
             Button("禁止写入并取消排队") {
@@ -546,7 +537,7 @@ struct PhotoBrowser: View {
             let db = try store()
             try db.editPending(assetID: selection, description: draftDescription, keywords: parts)
             result = try db.result(assetID: selection)
-            message = "编辑结果已保存在本机，请确认后写入。"
+            message = "编辑结果已保存在本机。"
             showEditor = false
         } catch {
             editError = "无法保存。请检查说明和关键词，已开始写入的结果无法修改。"
@@ -572,43 +563,10 @@ struct PhotoBrowser: View {
             ScanController.shared.resume()
             if selection == id {
                 loadCached(id)
-                message = "已审核并加入后台写入队列，可在智能扫描查看进度。"
+                message = "已加入后台写入队列，可在智能扫描查看进度。"
             }
         } catch {
             if selection == id { message = "未能加入写入队列，照片未修改，请检查权限和当前元数据。" }
-        }
-    }
-
-    @MainActor private func writeSelected(_ id: String) async {
-        guard photosAllowed() else { return }
-        working = true
-        defer { working = false }
-        var started = false
-        do {
-            let db = try store()
-            guard let cached = try db.result(assetID: id), cached.writeState == .pending else {
-                throw StoreError.invalidTransition
-            }
-            let before = try await Task.detached(priority: .utility) { try PhotosAdapter.read(id: id) }.value
-            if let prior = try db.snapshot(assetID: id) {
-                guard prior.description == before.description && prior.keywords == before.keywords else { throw StoreError.invalidTransition }
-            } else {
-                try db.saveSnapshot(assetID: id, description: before.description, keywords: before.keywords)
-            }
-            try db.beginWrite(assetID: id)
-            started = true
-            _ = try await Task.detached(priority: .utility) {
-                try PhotosAdapter.write(id: id, before: before, description: cached.description, keywords: cached.keywords)
-            }.value
-            let after = try await Task.detached(priority: .utility) { try PhotosAdapter.read(id: id) }.value
-            try db.confirmWrite(assetID: id, description: after.description, keywords: after.keywords)
-            if selection == id { result = try db.result(assetID: id); receipt = try db.writeReceipt(assetID: id); message = "写入完成，已重新读取并核验。" }
-        } catch {
-            if started, let db = try? store() { try? db.markNeedsVerification(assetID: id) }
-            if selection == id {
-                result = try? store().result(assetID: id)
-                message = started ? "写入结果尚不确定，请先核验，切勿重复写入。" : "写入前检查未通过，照片未修改。请检查 Photos 自动化权限及元数据是否发生变化。"
-            }
         }
     }
 
@@ -654,18 +612,26 @@ struct PhotoBrowser: View {
         }
     }
 
-    @MainActor private func analyze(_ id: String, previewOnly: Bool) async {
+    private var canRetryEmptyRecognition: Bool {
+        result?.hasNoRecognitionContent == true && result?.writeState == .pending && result?.origin == "current"
+    }
+
+    private var recognitionButtonTitle: String {
+        if result == nil { return "识别并自动写入" }
+        if canRetryEmptyRecognition { return "用清晰预览重新识别" }
+        return "重新识别并预览"
+    }
+
+    @MainActor private func analyze(_ id: String) async {
         guard photosAllowed() else { return }
         working = true
         recognitionSuggestion = nil
         defer { working = false }
         do {
             let db = try store()
-            if !previewOnly, let cached = try db.result(assetID: id) {
-                if selection == id { result = cached; message = "使用已保存的结果，无需重复识别。" }
-                return
-            }
-            guard let image = await LocalPreview.jpeg(id: id, size: previewOnly ? 2048 : 1536) else {
+            let replacingEmpty = canRetryEmptyRecognition
+            let previewOnly = result != nil && !replacingEmpty
+            guard let image = await LocalPreview.jpeg(id: id, size: (previewOnly || replacingEmpty) ? 2048 : 1536) else {
                 if selection == id { message = "无法取得照片预览，请检查照片权限或 iCloud 连接后重试。" }
                 return
             }
@@ -678,10 +644,12 @@ struct PhotoBrowser: View {
                 }
                 return
             }
-            try db.cache(assetID: id, description: output.description, keywords: output.keywords, sensitive: output.sensitive, category: output.category)
+            try db.cacheRecognitionAndQueueWrite(assetID: id, output: output, replacingEmpty: replacingEmpty)
+            let queued = try db.hasQueuedWrite(assetID: id)
+            if queued && !ScanController.shared.workerRunning { ScanController.shared.resume() }
             if selection == id {
-                result = try db.result(assetID: id)
-                message = "识别结果已保存在本机，等待审核。"
+                loadCached(id)
+                message = queued ? "识别完成，已自动加入后台写入队列。" : "暂无可写入的识别内容。"
             }
         } catch {
             if selection == id { message = "本机识别或保存失败，请检查照片和磁盘状态后重试。" }

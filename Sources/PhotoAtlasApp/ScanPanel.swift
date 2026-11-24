@@ -112,7 +112,7 @@ struct ScanPanel: View {
             count: recognized, countLabel: "已识别", pending: progress?.pending ?? 0, running: progress?.running ?? 0,
             otherFinished: (progress?.unclassified ?? 0) + (progress?.skipped ?? 0),
             detail: queueNotes([
-                ("待确认", progress?.unclassified ?? 0),
+                ("无可用识别结果", progress?.unclassified ?? 0),
                 ("预览失败", progress?.skipped ?? 0),
                 ("等待重试", progress?.retriedPending ?? 0)
             ]),

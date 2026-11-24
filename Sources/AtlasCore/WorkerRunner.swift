@@ -33,6 +33,7 @@ public enum WorkerRunner {
             WorkerSupervisor.heartbeat(directory: directory, stage: "恢复任务")
             try control.recoverInterruptedTasks()
             try control.recoverAutomaticLocationWrites()
+            try control.enqueuePendingRecognitionWrites()
             try control.enqueueCachedLocationWrites()
             try control.enqueueMissingLocationLookups()
             let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Run a user-requested photo scan")

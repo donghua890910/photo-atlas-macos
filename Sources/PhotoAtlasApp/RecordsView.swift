@@ -91,7 +91,8 @@ struct RecordsView: View {
     private func title(_ filter: RecordFilter) -> String {
         switch filter {
         case .all: "全部记录"
-        case .pending: "等待审核"
+        case .pending: "待写回"
+        case .unrecognized: "暂无识别结果"
         case .verified: "写入已核验"
         case .needsVerification: "写入待核验"
         case .sensitive: "敏感照片"
@@ -104,8 +105,8 @@ struct RecordsView: View {
         if record.receiptStatus == "undone" { return "已撤销本次新增关键词，说明保留" }
         if record.receiptStatus == "undoing" || record.receiptStatus == "needs_review" { return "AI 关键词撤销需要核验" }
         switch record.state {
-        case .pending: return "AI 已生成，等待审核或写入"
-        case .writing: return "写入处理中，请等待或核验"
+        case .pending: return record.hasNoRecognitionContent ? "暂无可写入的识别内容" : "等待后台写回"
+        case .writing: return "正在写入"
         case .needsVerification: return "写入需要核验"
         case .verified: return "AI 写入已回读核验"
         case .blocked: return "禁止写入"

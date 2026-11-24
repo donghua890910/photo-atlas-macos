@@ -4,6 +4,32 @@ import XCTest
 @testable import AtlasCore
 
 final class VisionRecognitionTests: XCTestCase {
+    func testOverlappingPersonDetectionsDoNotInflateTheCount() {
+        let regions = VisionRecognition.distinctPersonBounds([
+            (CGRect(x: 0.06, y: 0.17, width: 0.28, height: 0.79), 0.67),
+            (CGRect(x: 0.54, y: 0, width: 0.29, height: 0.81), 0.73),
+            (CGRect(x: 0.06, y: 0, width: 0.27, height: 0.82), 0.75)
+        ])
+
+        XCTAssertEqual(regions.count, 2)
+        XCTAssertEqual(regions.first?.minY, 0)
+    }
+
+    func testLocalSubjectDetailsRequireSpecificWellSupportedLabels() {
+        let result = VisionRecognition.makeResult(
+            labels: [("people", 0.92), ("flag", 0.70), ("helmet", 0.36)],
+            lines: [],
+            subjects: [.init(kind: .person, centerX: 0.20), .init(kind: .person, centerX: 0.78)],
+            subjectLabels: [("helmet", 0.63), ("jacket", 0.85), ("clothing", 0.99), ("dog", 0.98), ("glove", 0.30)]
+        )
+
+        XCTAssertTrue(result.description.contains("左侧和右侧共可见 2 名人物"))
+        XCTAssertTrue(result.description.contains("人物所在区域可见外套、头盔"))
+        XCTAssertTrue(result.description.contains("旗帜"))
+        XCTAssertFalse(result.keywords.contains("狗"))
+        XCTAssertFalse(result.keywords.contains("手套"))
+    }
+
     func testDetectedPersonAddsCountAndPositionInsteadOfAnArtCaption() {
         let result = VisionRecognition.makeResult(
             labels: [("art", 0.55), ("decoration", 0.55), ("flag", 0.55), ("people", 0.55), ("helmet", 0.31)],

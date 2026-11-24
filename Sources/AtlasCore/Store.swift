@@ -13,7 +13,7 @@ public struct CachedResult: Sendable {
     public let category: String?
     public let origin: String
     public let writeState: WriteState
-    public var needsRecognitionReview: Bool { category == VisionRecognition.reviewCategory }
+    public var hasNoRecognitionContent: Bool { category == VisionRecognition.reviewCategory }
 }
 
 public struct MetadataSnapshot {
@@ -386,7 +386,7 @@ public final class Store {
         SELECT count(*),
           coalesce(sum(CASE WHEN write_state='verified' AND NOT EXISTS (SELECT 1 FROM write_receipts WHERE write_receipts.asset_id=results.asset_id AND status='undone') THEN 1 ELSE 0 END),0),
           coalesce(sum(CASE WHEN sensitive=1 THEN 1 ELSE 0 END),0),
-          coalesce(sum(CASE WHEN write_state='pending' THEN 1 ELSE 0 END),0),
+          coalesce(sum(CASE WHEN write_state='pending' AND category IS NOT '\(VisionRecognition.reviewCategory)' THEN 1 ELSE 0 END),0),
           coalesce(sum(CASE WHEN write_state IN ('writing','needs_verification') THEN 1 ELSE 0 END),0)
         FROM results
         """)
@@ -429,6 +429,31 @@ public final class Store {
             }
         } else {
             try stepDone(stmt)
+        }
+    }
+
+    public func cacheRecognitionAndQueueWrite(assetID: String, output: AIResult, replacingEmpty: Bool = false) throws {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            if replacingEmpty {
+                let remove = try prepare("""
+                    DELETE FROM results WHERE asset_id=? AND write_state='pending' AND origin='current'
+                    AND category='\(VisionRecognition.reviewCategory)'
+                    AND NOT EXISTS (SELECT 1 FROM write_snapshots WHERE asset_id=results.asset_id)
+                    AND NOT EXISTS (SELECT 1 FROM privacy_decisions WHERE asset_id=results.asset_id)
+                    """)
+                defer { sqlite3_finalize(remove) }
+                try bind(assetID, to: remove, at: 1)
+                try stepDone(remove)
+                guard sqlite3_changes(db) == 1 else { throw StoreError.invalidTransition }
+            }
+            try cache(assetID: assetID, description: output.description, keywords: output.keywords,
+                      sensitive: output.sensitive, category: output.category)
+            try enqueuePendingRecognitionWrites(assetID: assetID)
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
         }
     }
 
@@ -510,7 +535,8 @@ public final class Store {
         let condition: String
         switch filter {
         case .all: condition = "1=1"
-        case .pending: condition = "r.write_state='pending'"
+        case .pending: condition = "r.write_state='pending' AND r.category IS NOT '\(VisionRecognition.reviewCategory)'"
+        case .unrecognized: condition = "r.write_state='pending' AND r.category='\(VisionRecognition.reviewCategory)'"
         case .verified: condition = "r.write_state='verified'"
         case .needsVerification: condition = "r.write_state IN ('writing','needs_verification') OR wr.status IN ('undoing','needs_review') OR EXISTS (SELECT 1 FROM people_operations o WHERE o.asset_id=a.asset_id AND o.state IN ('writing','needs_verification','undoing','undo_uncertain'))"
         case .sensitive: condition = "r.sensitive=1"
@@ -520,7 +546,7 @@ public final class Store {
         WITH assets AS (SELECT asset_id FROM results UNION SELECT asset_id FROM person_candidates UNION SELECT asset_id FROM location_candidates)
         SELECT a.asset_id,r.description,r.keywords,r.write_state,coalesce(r.sensitive,0),p.names,l.keywords,
                max(coalesce(r.updated_at,''),coalesce(p.updated_at,''),coalesce(l.updated_at,'')) AS updated,
-               EXISTS (SELECT 1 FROM people_operations o WHERE o.asset_id=a.asset_id AND o.state IN ('writing','needs_verification','undoing','undo_uncertain')),wr.status
+               EXISTS (SELECT 1 FROM people_operations o WHERE o.asset_id=a.asset_id AND o.state IN ('writing','needs_verification','undoing','undo_uncertain')),wr.status,r.category
         FROM assets a LEFT JOIN results r ON r.asset_id=a.asset_id
         LEFT JOIN person_candidates p ON p.asset_id=a.asset_id LEFT JOIN location_candidates l ON l.asset_id=a.asset_id
         LEFT JOIN write_receipts wr ON wr.asset_id=a.asset_id
@@ -544,7 +570,7 @@ public final class Store {
                 guard let value = text(column) else { return [] }
                 return try decoder.decode([String].self, from: Data(value.utf8))
             }
-            rows.append(try RecordSummary(id: String(cString: id), description: text(1), keywords: words(2), state: text(3).flatMap(WriteState.init(rawValue:)), sensitive: sqlite3_column_int(stmt, 4) != 0, people: words(5), places: words(6), updatedAt: String(cString: updated), metadataNeedsVerification: sqlite3_column_int(stmt, 8) != 0, receiptStatus: text(9)))
+            rows.append(try RecordSummary(id: String(cString: id), description: text(1), keywords: words(2), state: text(3).flatMap(WriteState.init(rawValue:)), sensitive: sqlite3_column_int(stmt, 4) != 0, people: words(5), places: words(6), updatedAt: String(cString: updated), metadataNeedsVerification: sqlite3_column_int(stmt, 8) != 0, receiptStatus: text(9), hasNoRecognitionContent: text(10) == VisionRecognition.reviewCategory))
         }
     }
 
@@ -646,7 +672,7 @@ public final class Store {
         let code = sqlite3_step(stmt)
         if code == SQLITE_ROW { return true }
         guard code == SQLITE_DONE else { throw dbError() }
-        return false
+        return try automaticWriteCandidate(assetID: assetID) != nil
     }
 
     func uncertainWriteAssetIDs() throws -> [String] {
@@ -781,6 +807,26 @@ public final class Store {
     public func nextAutomaticWrite(skipping: Set<String> = []) throws -> String? {
         guard try scanEnabled() else { return nil }
         return try automaticWriteCandidate(skipping: skipping)
+    }
+
+    public func enqueuePendingRecognitionWrites() throws {
+        try enqueuePendingRecognitionWrites(assetID: nil)
+    }
+
+    private func enqueuePendingRecognitionWrites(assetID: String?) throws {
+        let filter = assetID == nil ? "" : "AND r.asset_id=?"
+        let stmt = try prepare("""
+            INSERT OR IGNORE INTO automatic_writes(asset_id)
+            SELECT r.asset_id FROM results r
+            WHERE r.write_state='pending' AND r.origin='current'
+            AND r.category IS NOT '\(VisionRecognition.reviewCategory)' \(filter)
+            AND NOT EXISTS (SELECT 1 FROM write_snapshots s WHERE s.asset_id=r.asset_id)
+            AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.asset_id=r.asset_id AND t.kind='write')
+            AND NOT EXISTS (SELECT 1 FROM privacy_decisions p WHERE p.asset_id=r.asset_id)
+            """)
+        defer { sqlite3_finalize(stmt) }
+        if let assetID { try bind(assetID, to: stmt, at: 1) }
+        try stepDone(stmt)
     }
 
     public func enqueueCachedLocationWrites() throws {

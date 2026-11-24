@@ -4,6 +4,10 @@
 
 ### 中文
 
+- 取消单张照片识别后的写入确认。有效结果自动排队，启动时补排现有待写结果。
+- 处理记录区分待写回、暂无识别结果和写后待核验。可用更清晰的预览重新识别暂无结果的照片。
+- 按画面区域汇报人物或猫狗数量。对合适的人物区域补充识别，写出高置信的头盔、外套等细节。
+
 - 优化待写回候选查询和扫描页进度统计。包含 36,000 条写回请求的合成队列中，完整进度查询中位数由 11.3 ms 降至 4.4 ms（有可写回照片的样例）。该结果只反映本机数据库查询。
 
 - 按需检测人物和猫狗，在说明中加入有依据的主体数量和位置，优先写出可辨认的画面细节。
@@ -16,6 +20,10 @@
 - 扫描页分别显示识别、GPS 和写回进度，并列出待核验、待补地点及识别重试。
 
 ### English
+
+- Automatically queue usable single-photo results and backfill eligible existing results on startup.
+- Distinguish pending writeback, unavailable recognition, and write verification in the history. Retry individual photos with a larger preview.
+- Describe the positions of multiple subjects and classify suitable person regions for high-confidence clothing and equipment details.
 
 - Use targeted indexes for automatic-write selection and scan progress counts. With 36,000 synthetic write requests and eligible photos, median scan progress queries fell from 11.3 ms to 4.4 ms. This measures local database queries.
 

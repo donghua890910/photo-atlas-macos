@@ -1,7 +1,7 @@
 import Foundation
 
 public enum RecordFilter: String, CaseIterable, Sendable {
-    case all, pending, verified, needsVerification, sensitive, metadata
+    case all, pending, unrecognized, verified, needsVerification, sensitive, metadata
 }
 
 public struct RecordSummary: Identifiable, Sendable {
@@ -15,4 +15,5 @@ public struct RecordSummary: Identifiable, Sendable {
     public let updatedAt: String
     public let metadataNeedsVerification: Bool
     public let receiptStatus: String?
+    public let hasNoRecognitionContent: Bool
 }
