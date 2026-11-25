@@ -27,7 +27,7 @@ mkdir "$work/staging" "$work/mount"
 /usr/bin/ditto "$bundle" "$work/staging/Photo Atlas.app"
 cp 'docs/候选版安装说明.txt' "$work/staging/安装说明.txt"
 ln -s /Applications "$work/staging/Applications"
-/usr/bin/hdiutil create -quiet -volname "Photo Atlas Candidate" -srcfolder "$work/staging" -format UDZO "$work/package.dmg"
+/usr/bin/hdiutil create -quiet -volname "Photo Atlas" -srcfolder "$work/staging" -format UDZO "$work/package.dmg"
 /usr/bin/hdiutil verify -quiet "$work/package.dmg"
 /usr/bin/hdiutil attach -quiet -readonly -nobrowse -mountpoint "$work/mount" "$work/package.dmg"
 mounted=1

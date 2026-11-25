@@ -1,6 +1,6 @@
 # 更新记录 / Changelog
 
-## 未发布 / Unreleased
+## v0.4.12 · 2026-11-25
 
 ### 中文
 
@@ -12,7 +12,6 @@
 
 - 优化待写回候选查询和扫描页进度统计。包含 36,000 条写回请求的合成队列中，完整进度查询中位数由 11.3 ms 降至 4.4 ms（有可写回照片的样例）。该结果只反映本机数据库查询。
 
-- 按需检测人物和猫狗，在说明中加入有依据的主体数量和位置，优先写出可辨认的画面细节。
 - 支持繁体中文 OCR。已有结果可使用「重新识别并预览」生成建议，供对比或复制。
 
 - 使用 macOS Vision 在本机识别画面标签和中英文文字。批量扫描与单张识别无需下载模型。
@@ -20,6 +19,13 @@
 - 使用同一次 Photos 脚本调用执行写前比对、写入和读回。保留原始快照及不确定写入的核验流程。
 - 匹配照片当前 GPS 与 Photos 本地缓存，添加城市和地区关键词。历史照片可单独补地点。
 - 扫描页分别显示识别、GPS 和写回进度，并列出待核验、待补地点及识别重试。
+
+### 验证与兼容性
+
+- 使用 3 张各超时 25 秒的模拟照片和 1 张可读照片测试。0.4.11 在模拟的 200 秒内一直重试前 3 张，0.4.12 在模拟的 75 秒后处理并核验第 4 张。
+- 0.4.11 的单台 Mac 实图库抽样中，60 秒核验写回 46 张。Photo Atlas 前台、后台及其写回脚本的合计 CPU 中位数为单核的 23.6%，内存采样峰值为 193 MiB。该数据不含系统“照片”应用。0.4.12 的实图库吞吐与资源使用尚未测量。
+- 公开样例验证双人位置与服饰细节，并验证简体中文、繁体中文和英文 OCR。样例规模不足以估算整库识别准确率。
+- 支持 Apple 芯片与 macOS 13 或更新版本，可沿用现有数据库和队列。临时签名的新版本可能要求重新授予照片访问和自动化权限。GPS 关键词取决于“照片”的本地地址缓存。
 
 ### English
 
@@ -31,7 +37,6 @@
 
 - Use targeted indexes for automatic-write selection and scan progress counts. With 36,000 synthetic write requests and eligible photos, median scan progress queries fell from 11.3 ms to 4.4 ms. This measures local database queries.
 
-- Detect people, cats, and dogs when relevant, and describe observed subject counts, positions, and specific visual details.
 - Recognize Traditional Chinese text. Preview a fresh description for a previously indexed photo and copy it for review.
 
 - Use macOS Vision on-device for image labels and Chinese and English text in both batch and single-photo recognition.
@@ -40,4 +45,9 @@
 - Match current GPS coordinates with cached Photos place names for city and region keywords. Existing results can receive separate location updates.
 - Show separate recognition, GPS, and writeback stages with verification, location updates, and recognition retries.
 
-The existing database and queue can carry forward. Location results depend on Photos’ local address cache. Full-library throughput still depends on preview availability and Photos writeback.
+### Validation and compatibility
+
+- With three simulated 25-second metadata read timeouts, 0.4.11 kept retrying those three photos for the 200-second test. 0.4.12 reached and verified a fourth readable photo after 75 simulated seconds.
+- A 60-second live-library sample of 0.4.11 completed 46 verified writes. The Photo Atlas processes and writeback scripts used a median of 23.6% of one CPU core and peaked at 193 MiB sampled resident memory, excluding the Photos app. Live throughput and resource use for 0.4.12 have yet to be measured.
+- Public samples cover subject positions, clothing details, and Simplified Chinese, Traditional Chinese, and English OCR. The sample set is too small to estimate library-wide accuracy.
+- Requires Apple silicon and macOS 13 or later. The existing database and queue carry forward. Updating an ad hoc signed build may require granting Photos and Automation permissions again. Location keywords depend on addresses already cached by Photos.
