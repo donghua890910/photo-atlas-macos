@@ -859,6 +859,12 @@ public final class Store {
             SELECT asset_id,'gps','pending',20 FROM tasks WHERE kind='ai';
             INSERT OR IGNORE INTO tasks(asset_id,kind,state,priority)
             SELECT asset_id,'gps','pending',20 FROM results WHERE origin NOT LIKE 'legacy:%';
+            UPDATE tasks SET state='pending',attempts=0,next_attempt=0
+            WHERE kind='gps' AND state='done' AND asset_id IN (
+                SELECT l.asset_id FROM location_candidates l
+                WHERE l.status='coordinates_no_local_address' AND l.updated_at<=datetime('now','-24 hours')
+                AND NOT EXISTS (SELECT 1 FROM privacy_decisions p WHERE p.asset_id=l.asset_id)
+            );
             """)
     }
 

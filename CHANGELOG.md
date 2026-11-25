@@ -1,5 +1,10 @@
 # 更新记录 / Changelog
 
+## 未发布 / Unreleased
+
+- 启动后台时自动复查有 GPS、此前至少 24 小时未查到本地地址的照片。匹配后可补写城市和地区。
+- When the worker starts, retry local place lookups for photos that had GPS coordinates but no cached address at least 24 hours ago. Recovered city and region names can be written back.
+
 ## v0.4.12 · 2026-11-25
 
 ### 中文

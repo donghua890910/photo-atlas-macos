@@ -1,3 +1,4 @@
+import CSQLite
 import XCTest
 @testable import AtlasCore
 
@@ -44,6 +45,57 @@ final class IndexingEngineTests: XCTestCase {
             value: PhotoIndexCandidates(names: [], location: LocationCandidates(status: .noCoordinates, keywords: [])))
         XCTAssertEqual(try store.result(assetID: asset)?.description, "原AI")
         XCTAssertEqual(try store.scanProgress().indexed, 1)
+    }
+
+    func testStartupRetriesOnlyOldUnresolvedGPSAndQueuesRecoveredPlace() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("atlas.sqlite")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = try Store(url: url)
+        let recentlyMissing = "B1B2C3D4-1111-4222-8333-123456789ABC/L0/001"
+        let noGPS = "C1B2C3D4-1111-4222-8333-123456789ABC/L0/001"
+        let resolved = "D1B2C3D4-1111-4222-8333-123456789ABC/L0/001"
+        let ids = [asset, recentlyMissing, noGPS, resolved]
+        for id in ids {
+            try store.cache(assetID: id, description: "原说明", keywords: ["照片"], sensitive: false)
+            try store.saveSnapshot(assetID: id, description: "", keywords: [])
+            try store.beginWrite(assetID: id)
+            try store.confirmWrite(assetID: id, description: "原说明", keywords: ["照片"])
+        }
+        try store.enqueueIndexAssets(ids)
+        for location in [
+            LocationCandidates(status: .coordinatesNoLocalAddress, keywords: []),
+            LocationCandidates(status: .coordinatesNoLocalAddress, keywords: []),
+            LocationCandidates(status: .noCoordinates, keywords: []),
+            LocationCandidates(status: .localAddress, keywords: ["福州市"])
+        ] {
+            let task = try XCTUnwrap(store.claimNext(now: 100, leaseSeconds: 300, kind: .gps))
+            try store.cacheAndFinishIndex(id: task.id, token: task.token, now: 101,
+                value: PhotoIndexCandidates(names: [], location: location))
+        }
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let age = "UPDATE location_candidates SET updated_at=datetime('now','-2 days') WHERE asset_id<>'\(recentlyMissing)'"
+        XCTAssertEqual(sqlite3_exec(db, age, nil, nil, nil), SQLITE_OK)
+
+        try store.enqueueMissingLocationLookups()
+        try store.enqueueMissingLocationLookups()
+        XCTAssertEqual(try store.outstanding(kind: .gps), 1)
+        XCTAssertEqual(try store.outstanding(kind: .ai), 0)
+
+        let index = try IndexingEngine(url: url, lookup: { [asset] id in
+            XCTAssertEqual(id, asset)
+            return PhotoIndexCandidates(names: [], location: LocationCandidates(status: .localAddress, keywords: ["福建省", "厦门市"]))
+        }, clock: { 200 })
+        let outcome = await index.runOne()
+        XCTAssertEqual(outcome, .completed)
+        try store.enqueueMissingLocationLookups()
+        XCTAssertEqual(try store.outstanding(kind: .gps), 0)
+
+        try store.setScanEnabled(true)
+        let backfill = try XCTUnwrap(store.prepareAutomaticLocationWrite(assetID: asset, description: "原说明", keywords: ["照片"]))
+        XCTAssertEqual(backfill.addedKeywords, ["福建省", "厦门市"])
+        XCTAssertEqual(try store.result(assetID: asset)?.writeState, .verified)
     }
 
     func testLookupFailureRetriesWithoutInventingNoGPSStatus() async throws {
