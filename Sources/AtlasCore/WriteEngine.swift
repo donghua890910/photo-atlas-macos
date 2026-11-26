@@ -10,6 +10,12 @@ public actor WriteEngine {
     private var running = false
     private var retryAfter: [String: Int64] = [:]
     private var locationRetryAfter: [String: Int64] = [:]
+    private var interruptedWrites: ArraySlice<InterruptedWrite>?
+
+    private enum InterruptedWrite {
+        case recognition(String)
+        case location(String)
+    }
 
     public init(url: URL, read: @escaping @Sendable (String) async throws -> PhotoMetadata,
                 write: @escaping @Sendable (String, PhotoMetadata, String, [String]) async throws -> Void,
@@ -39,19 +45,34 @@ public actor WriteEngine {
         try store.hasPendingPhotoWrites() || store.hasPendingAutomaticLocationWrites()
     }
 
-    func reconcileUncertainWrites(heartbeat: () -> Void = {}) async throws {
-        for id in try store.uncertainWriteAssetIDs() {
-            guard !Task.isCancelled, try store.scanEnabled() else { break }
-            heartbeat()
-            try? await verifyUncertainWrite(assetID: id)
-        }
-        for id in try store.uncertainAutomaticLocationOperationIDs() {
-            guard !Task.isCancelled, try store.scanEnabled() else { break }
-            heartbeat()
-            guard let operation = try store.peopleOperation(id: id),
-                  let observed = try? await read(operation.assetID), observed.id == operation.assetID else { continue }
-            try? store.confirmPeopleWrite(operationID: id, description: observed.description, keywords: observed.keywords)
-        }
+    func runOneVerification() async -> WorkerStep {
+        guard !running else { return .busy }
+        guard !Task.isCancelled else { return .idle }
+        running = true
+        defer { running = false }
+        do {
+            guard try store.scanEnabled() else { return .idle }
+            if interruptedWrites == nil {
+                let recognition = try store.uncertainWriteAssetIDs().map(InterruptedWrite.recognition)
+                let locations = try store.uncertainAutomaticLocationOperationIDs().map(InterruptedWrite.location)
+                interruptedWrites = (recognition + locations)[...]
+            }
+        } catch { return .unavailable }
+
+        guard let next = interruptedWrites?.popFirst() else { return .idle }
+        do {
+            switch next {
+            case .recognition(let id):
+                try await verifyUncertainWrite(assetID: id)
+            case .location(let operationID):
+                guard let operation = try store.peopleOperation(id: operationID),
+                      operation.state == "needs_verification" else { return .skipped }
+                let observed = try await read(operation.assetID)
+                guard observed.id == operation.assetID else { return .skipped }
+                try store.confirmPeopleWrite(operationID: operationID, description: observed.description, keywords: observed.keywords)
+            }
+            return .completed
+        } catch { return .skipped }
     }
 
     private func verifyUncertainWrite(assetID: String) async throws {

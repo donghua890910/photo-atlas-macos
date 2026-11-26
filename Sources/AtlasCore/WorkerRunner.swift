@@ -100,18 +100,16 @@ public enum WorkerRunner {
         }
     }
 
-    private static func runWrites(database: URL, writing: WriteEngine, pulse: ScanPulse) async throws {
+    static func runWrites(database: URL, writing: WriteEngine, pulse: ScanPulse) async throws {
         let control = try Store(url: database)
-        let directory = database.deletingLastPathComponent()
-        try await writing.reconcileUncertainWrites {
-            WorkerSupervisor.heartbeat(directory: directory, stage: "核验写入")
-        }
         var normalSteps = 0
         while !Task.isCancelled, try control.scanEnabled() {
             try await pulse.checkCapacity()
             if normalSteps >= 6 {
                 normalSteps = 0
-                if try await runLocationWrite(writing, pulse: pulse) { continue }
+                // One readback at a time keeps old, slow verifications from blocking new work.
+                _ = try await recordWriteStep(writing.runOneVerification(), pulse: pulse)
+                if try await recordWriteStep(writing.runOneLocation(), pulse: pulse) { continue }
             }
             switch await writing.runOne() {
             case .completed, .skipped:
@@ -120,7 +118,11 @@ public enum WorkerRunner {
             case .unavailable: throw StoreError.invalidTransition
             case .deferred: throw WorkerFailure.writeInterrupted
             case .idle, .busy:
-                if try await runLocationWrite(writing, pulse: pulse) { continue }
+                if try await recordWriteStep(writing.runOneLocation(), pulse: pulse) {
+                    normalSteps += 1
+                    continue
+                }
+                if try await recordWriteStep(writing.runOneVerification(), pulse: pulse) { continue }
                 if try control.outstanding(kind: .ai) == 0, try control.outstanding(kind: .gps) == 0,
                    try await !writing.hasOutstanding() { return }
                 if try !control.hasRunningTasks() { await pulse.progress() }
@@ -129,8 +131,8 @@ public enum WorkerRunner {
         }
     }
 
-    private static func runLocationWrite(_ writing: WriteEngine, pulse: ScanPulse) async throws -> Bool {
-        switch await writing.runOneLocation() {
+    private static func recordWriteStep(_ step: WorkerStep, pulse: ScanPulse) async throws -> Bool {
+        switch step {
         case .completed, .skipped:
             await pulse.progress()
             return true
@@ -166,7 +168,7 @@ public enum WorkerRunner {
     }
 }
 
-private actor ScanPulse {
+actor ScanPulse {
     let directory: URL
     private let clock = ContinuousClock()
     private var lastProgress: ContinuousClock.Instant?

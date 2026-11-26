@@ -334,6 +334,38 @@ final class WriteEngineTests: XCTestCase {
         XCTAssertEqual(count, 1)
     }
 
+    func testBacklogWritesProceedBeforeTimedOutRecoveryReads() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("atlas.sqlite")
+        let store = try Store(url: url)
+        for id in ["slow-recovery", "completed-recovery", "ready"] {
+            try store.cache(assetID: id, description: "新说明", keywords: ["新词"], sensitive: false)
+            try store.approveWrite(assetID: id, description: "原说明", keywords: ["原词"])
+        }
+        for _ in 0..<2 {
+            let interrupted = try XCTUnwrap(store.claimNext(now: 100, leaseSeconds: 180, kind: .write))
+            try store.failTask(id: interrupted.id, token: interrupted.token, now: 101)
+        }
+        try store.setScanEnabled(true)
+        let engine = try WriteEngine(url: url, read: { id in
+            XCTAssertEqual(try Store(url: url).result(assetID: "ready")?.writeState, .verified)
+            if id == "slow-recovery" { throw URLError(.timedOut) }
+            XCTAssertEqual(id, "completed-recovery")
+            return PhotoMetadata(id: id, description: "原说明", keywords: ["原词", "新词"])
+        }, writeAndReadBack: { id, before, _, keywords in
+            XCTAssertEqual(id, "ready")
+            return PhotoMetadata(id: id, description: before.description, keywords: before.keywords + keywords)
+        }, clock: { 102 })
+
+        try await WorkerRunner.runWrites(database: url, writing: engine, pulse: ScanPulse(directory: directory))
+
+        XCTAssertEqual(try store.result(assetID: "ready")?.writeState, .verified)
+        XCTAssertEqual(try store.result(assetID: "completed-recovery")?.writeState, .verified)
+        XCTAssertEqual(try store.result(assetID: "slow-recovery")?.writeState, .needsVerification)
+        XCTAssertEqual(try store.scanProgress().uncertainWrites, 1)
+    }
+
     func testRestartRecoversInterruptedTasksAndVerifiesExistingPhotosWrite() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("atlas.sqlite")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
@@ -358,7 +390,8 @@ final class WriteEngineTests: XCTestCase {
         let engine = try WriteEngine(url: url, read: { _ in await photo.read() }, write: { _, _, _, _ in
             XCTFail("Interrupted writes must only be read back")
         })
-        try await engine.reconcileUncertainWrites()
+        let verification = await engine.runOneVerification()
+        XCTAssertEqual(verification, .completed)
         XCTAssertEqual(try store.taskState(id: writing.id), "done")
         XCTAssertEqual(try store.result(assetID: "photo")?.writeState, .verified)
         XCTAssertNil(try store.writeReceipt(assetID: "photo"))

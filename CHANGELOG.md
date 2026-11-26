@@ -2,6 +2,9 @@
 
 ## 未发布 / Unreleased
 
+- 后台恢复时把待核验写入分散到正常写回之间处理。超时的核验继续保留状态，其他照片可以先写回。
+- Interleave interrupted-write readbacks with normal writes after a restart. Timed-out readbacks keep their verification status while other photos proceed.
+
 - 启动后台时自动复查有 GPS、此前至少 24 小时未查到本地地址的照片。匹配后可补写城市和地区。
 - When the worker starts, retry local place lookups for photos that had GPS coordinates but no cached address at least 24 hours ago. Recovered city and region names can be written back.
 
