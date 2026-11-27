@@ -170,7 +170,7 @@ struct ScanPanel: View {
             .disabled(progress?.enabled != true)
         Button("继续已有队列") { scan.resume() }
             .disabled(preparing || !scan.canResume)
-        Button("重试识别失败") { scan.retryUnrecognized() }
+        Button("重试未识别照片") { scan.retryUnrecognized() }
             .disabled(preparing || scan.preparingAccess || !scan.canRetryUnrecognized)
     }
 

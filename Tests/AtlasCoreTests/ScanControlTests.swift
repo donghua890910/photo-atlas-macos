@@ -2,6 +2,55 @@ import XCTest
 @testable import AtlasCore
 
 final class ScanControlTests: XCTestCase {
+    func testRetryOnlyReplacesEmptyResultsWhenRecognitionRecovers() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("atlas.sqlite")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = try Store(url: url)
+        let weak = VisionRecognition.makeResult(labels: [], lines: [])
+        let recovered = VisionRecognition.makeResult(labels: [("airplane", 0.95)], lines: [])
+        try store.enqueueAIAssets(["recovers", "still-empty", "blocked", "already-recognized"], priority: 1)
+        for _ in 0..<4 {
+            let task = try XCTUnwrap(store.claimNext(now: 100, leaseSeconds: 600, kind: .ai))
+            let result = task.assetID == "already-recognized" ? recovered : weak
+            try store.cacheAndFinishAI(id: task.id, token: task.token, now: 101, description: result.description,
+                                       keywords: result.keywords, sensitive: result.sensitive, category: result.category)
+        }
+        try store.markPendingSensitive(assetID: "blocked")
+
+        XCTAssertTrue(try store.scanProgress().canRetryUnclassified)
+        XCTAssertEqual(try store.retryUnrecognizedPhotos(), 2)
+        XCTAssertEqual(try store.scanProgress().pending, 2)
+        XCTAssertFalse(try store.scanProgress().canRetryUnclassified)
+        let engine = try ProcessingEngine(url: url, preview: { _ in
+            XCTFail("Expected the sharper preview for an empty result")
+            return Data()
+        }, retryPreview: { Data($0.utf8) }, analyze: { image in
+            String(decoding: image, as: UTF8.self) == "recovers" ? recovered : weak
+        }, clock: { 102 })
+        let first = await engine.runOne()
+        let second = await engine.runOne()
+        let third = await engine.runOne()
+        XCTAssertEqual([first, second, third], [.completed, .completed, .idle])
+        XCTAssertEqual(try store.result(assetID: "recovers")?.keywords, recovered.keywords)
+        XCTAssertTrue(try store.hasQueuedWrite(assetID: "recovers"))
+        XCTAssertTrue(try XCTUnwrap(store.result(assetID: "still-empty")).hasNoRecognitionContent)
+        XCTAssertFalse(try store.hasQueuedWrite(assetID: "still-empty"))
+        XCTAssertTrue(try store.scanProgress().canRetryUnclassified)
+        XCTAssertEqual(try store.result(assetID: "blocked")?.writeState, .blocked)
+        XCTAssertEqual(try store.result(assetID: "already-recognized")?.keywords, recovered.keywords)
+
+        try store.setScanEnabled(true)
+        let writing = try WriteEngine(url: url, read: { id in
+            PhotoMetadata(id: id, description: "", keywords: ["原有关键词"])
+        }, writeAndReadBack: { id, before, description, keywords in
+            PhotoMetadata(id: id, description: description, keywords: before.keywords + keywords)
+        })
+        let prepared = await writing.runOne()
+        let verified = await writing.runOne()
+        XCTAssertEqual([prepared, verified], [.completed, .completed])
+        XCTAssertEqual(try store.result(assetID: "recovers")?.writeState, .verified)
+    }
+
     func testRetryRequeuesMissingAndDeferredPhotosWithoutDisturbingActiveOrCompletedWork() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("atlas.sqlite")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

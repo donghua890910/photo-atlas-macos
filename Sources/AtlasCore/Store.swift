@@ -69,6 +69,7 @@ public struct ScanProgress: Sendable {
     public let done: Int
     public let skipped: Int
     public let unclassified: Int
+    public let canRetryUnclassified: Bool
     public let retriedPending: Int
     public let pendingIndex: Int
     public let runningIndex: Int
@@ -432,20 +433,33 @@ public final class Store {
         }
     }
 
+    private static let retryableEmptyRecognition = """
+        r.write_state='pending' AND r.origin='current' AND r.category='\(VisionRecognition.reviewCategory)'
+        AND NOT EXISTS (SELECT 1 FROM write_snapshots s WHERE s.asset_id=r.asset_id)
+        AND NOT EXISTS (SELECT 1 FROM privacy_decisions p WHERE p.asset_id=r.asset_id)
+        """
+
+    func canRetryEmptyRecognition(assetID: String) throws -> Bool {
+        let stmt = try prepare("SELECT EXISTS(SELECT 1 FROM results r WHERE r.asset_id=? AND \(Self.retryableEmptyRecognition))")
+        defer { sqlite3_finalize(stmt) }
+        try bind(assetID, to: stmt, at: 1)
+        guard sqlite3_step(stmt) == SQLITE_ROW else { throw dbError() }
+        return sqlite3_column_int(stmt, 0) != 0
+    }
+
+    private func removeRetryableEmptyRecognition(assetID: String) throws -> Bool {
+        let stmt = try prepare("DELETE FROM results AS r WHERE r.asset_id=? AND \(Self.retryableEmptyRecognition)")
+        defer { sqlite3_finalize(stmt) }
+        try bind(assetID, to: stmt, at: 1)
+        try stepDone(stmt)
+        return sqlite3_changes(db) == 1
+    }
+
     public func cacheRecognitionAndQueueWrite(assetID: String, output: AIResult, replacingEmpty: Bool = false) throws {
         try execute("BEGIN IMMEDIATE")
         do {
-            if replacingEmpty {
-                let remove = try prepare("""
-                    DELETE FROM results WHERE asset_id=? AND write_state='pending' AND origin='current'
-                    AND category='\(VisionRecognition.reviewCategory)'
-                    AND NOT EXISTS (SELECT 1 FROM write_snapshots WHERE asset_id=results.asset_id)
-                    AND NOT EXISTS (SELECT 1 FROM privacy_decisions WHERE asset_id=results.asset_id)
-                    """)
-                defer { sqlite3_finalize(remove) }
-                try bind(assetID, to: remove, at: 1)
-                try stepDone(remove)
-                guard sqlite3_changes(db) == 1 else { throw StoreError.invalidTransition }
+            if replacingEmpty, try !removeRetryableEmptyRecognition(assetID: assetID) {
+                throw StoreError.invalidTransition
             }
             try cache(assetID: assetID, description: output.description, keywords: output.keywords,
                       sensitive: output.sensitive, category: output.category)
@@ -979,6 +993,10 @@ public final class Store {
                 AND r.write_state<>'verified'
                 AND EXISTS (SELECT 1 FROM tasks t WHERE t.asset_id=r.asset_id AND t.kind='ai' AND t.state='done')
                 """)),
+            canRetryUnclassified: scalarInt("""
+                SELECT EXISTS(SELECT 1 FROM results r WHERE \(Self.retryableEmptyRecognition)
+                AND EXISTS (SELECT 1 FROM tasks t WHERE t.asset_id=r.asset_id AND t.kind='ai' AND t.state='done'))
+                """) != 0,
             retriedPending: Int(sqlite3_column_int64(stmt,4)),
             pendingIndex: Int(scalarInt("SELECT count(*) FROM tasks WHERE kind='gps' AND state='pending'")),
             runningIndex: Int(scalarInt("SELECT count(*) FROM tasks WHERE kind='gps' AND state='running'")),
@@ -1185,7 +1203,8 @@ public final class Store {
         guard sqlite3_changes(db) == 1 else { throw StoreError.invalidTransition }
     }
 
-    public func cacheAndFinishAI(id: Int64, token: String, now: Int64, description: String, keywords: [String], sensitive: Bool, category: String? = nil) throws {
+    public func cacheAndFinishAI(id: Int64, token: String, now: Int64, description: String, keywords: [String],
+                                 sensitive: Bool, category: String? = nil, replacingEmpty: Bool = false) throws {
         try execute("BEGIN IMMEDIATE")
         do {
             let stmt = try prepare("SELECT asset_id FROM tasks WHERE id=? AND kind='ai' AND state='running' AND token=? AND lease_expires>?")
@@ -1195,7 +1214,12 @@ public final class Store {
             guard sqlite3_bind_int64(stmt, 3, now) == SQLITE_OK else { throw dbError() }
             guard sqlite3_step(stmt) == SQLITE_ROW, let text = sqlite3_column_text(stmt, 0) else { throw StoreError.invalidTransition }
             let asset = String(cString: text)
-            if try result(assetID: asset) == nil {
+            if replacingEmpty {
+                if category != VisionRecognition.reviewCategory, try removeRetryableEmptyRecognition(assetID: asset) {
+                    try cache(assetID: asset, description: description, keywords: keywords, sensitive: sensitive, category: category)
+                    try enqueuePendingRecognitionWrites(assetID: asset)
+                }
+            } else if try result(assetID: asset) == nil {
                 try cache(assetID: asset, description: description, keywords: keywords, sensitive: sensitive, category: category)
             }
             try finishTask(id: id, token: token, now: now)
@@ -1254,7 +1278,10 @@ public final class Store {
     public func retryUnrecognizedPhotos() throws -> Int {
         try execute("""
             UPDATE tasks SET state='pending',next_attempt=0
-            WHERE kind='ai' AND (state='no_local_preview' OR (state='pending' AND next_attempt>0))
+            WHERE kind='ai' AND (
+                state='no_local_preview' OR (state='pending' AND next_attempt>0) OR
+                (state='done' AND asset_id IN (SELECT r.asset_id FROM results r WHERE \(Self.retryableEmptyRecognition)))
+            )
             """)
         return Int(sqlite3_changes(db))
     }

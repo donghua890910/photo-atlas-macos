@@ -24,7 +24,8 @@ import Photos
 
     var canRetryUnrecognized: Bool {
         guard let progress else { return false }
-        return !workerRunning && !progress.enabled && progress.skipped + progress.retriedPending > 0
+        return !workerRunning && !progress.enabled &&
+            (progress.canRetryUnclassified || progress.skipped + progress.retriedPending > 0)
     }
 
     private func outstanding(_ progress: ScanProgress) -> Int {

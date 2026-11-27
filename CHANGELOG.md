@@ -2,6 +2,9 @@
 
 ## 未发布 / Unreleased
 
+- 扫描页的「重试未识别照片」现在会用更清晰的预览重新识别没有可用结果的照片。新识别出的说明和关键词会自动排队写回。
+- Retry photos that had no usable recognition result with a sharper preview. Newly recovered descriptions and keywords are queued to write back automatically.
+
 - 后台恢复时把待核验写入分散到正常写回之间处理。超时的核验继续保留状态，其他照片可以先写回。
 - Interleave interrupted-write readbacks with normal writes after a restart. Timed-out readbacks keep their verification status while other photos proceed.
 

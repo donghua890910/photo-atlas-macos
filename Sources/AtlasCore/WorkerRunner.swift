@@ -63,6 +63,8 @@ public enum WorkerRunner {
                 for _ in 0..<2 {
                     let engine = try ProcessingEngine(url: url, preview: { id in
                         try await LocalPreview.requiredJPEG(id: id, size: 1536)
+                    }, retryPreview: { id in
+                        try await LocalPreview.requiredJPEG(id: id, size: 2048)
                     }, analyze: VisionRecognition.analyze)
                     group.addTask(priority: .utility) {
                         try await runQueue(database: url, kind: .ai, pulse: pulse, step: { await engine.runOne() })
