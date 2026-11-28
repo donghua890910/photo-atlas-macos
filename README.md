@@ -37,10 +37,12 @@ xcode-select --install
 Scripts/build-app.sh
 ```
 
-构建完成后打开 `build/Photo Atlas 0.4.12.app`，按系统提示授权照片访问与照片自动化。在「智能扫描」选择范围后启动，已有队列可点击「继续已有队列」。也可运行 `Scripts/package-dmg.sh` 制作安装镜像。
+构建完成后打开 `build/Photo Atlas 0.4.13.app`，按系统提示授权照片访问与照片自动化。在「智能扫描」选择范围后启动，已有队列可点击「继续已有队列」。也可运行 `Scripts/package-dmg.sh` 制作安装镜像。
 
-### 0.4.12 扫描与写回
+### 0.4.13 扫描与写回
 
+- 暂停后可批量重试未识别照片。已有空结果会用清晰预览重新识别，有效结果自动写回。
+- 后台恢复时交替处理待核验和正常写回；此前未匹配地址的 GPS 照片可补查本地缓存。
 - 读取 Photos 元数据超时的照片会移到队尾并延迟重试，让其余可读照片继续写回。
 - 单张识别与批量扫描的有效结果均自动排队写回。此版本启动时会补排未入队的现有有效结果。
 - 新说明可按画面区域描述人物数量，并在有足够证据时单列服饰和装备。
@@ -50,7 +52,7 @@ Scripts/build-app.sh
 
 ### 后台运行与当前限制
 
-扫描和监护进程声明为用户启动的系统活动，并在扫描时防止系统空闲睡眠。监护进程会重启长时间无响应的处理进程；识别和索引任务会重试，不确定的照片写入会先核验。重启电脑后，需要打开应用恢复之前的队列。识别、地点查询和写回各自推进。照片预览超时后会重新排队，同优先级下尚未尝试的照片优先。监护超时按包含系统睡眠的单调时钟计算，Mac 恢复运行后可检查是否已超时。长时间关屏运行仍需进一步验证。
+扫描和监护进程声明为用户启动的系统活动，并在扫描时防止系统空闲睡眠。监护进程会重启长时间无响应的处理进程；识别和索引任务会重试，不确定的写入会在正常写回之间逐项核验。重启电脑后，需要打开应用恢复之前的队列。识别、地点查询和写回各自推进。照片预览超时后会重新排队，同优先级下尚未尝试的照片优先。监护超时按包含系统睡眠的单调时钟计算，Mac 恢复运行后可检查是否已超时。长时间关屏运行仍需进一步验证。
 
 ### 数据与使用
 
@@ -78,10 +80,12 @@ xcode-select --install
 Scripts/build-app.sh
 ```
 
-Open `build/Photo Atlas 0.4.12.app` and grant Photos and automation access when prompted. Choose a scan scope in the scan view, or resume an existing queue. Run `Scripts/package-dmg.sh` to create a disk image.
+Open `build/Photo Atlas 0.4.13.app` and grant Photos and automation access when prompted. Choose a scan scope in the scan view, or resume an existing queue. Run `Scripts/package-dmg.sh` to create a disk image.
 
-### Scanning and writeback in 0.4.12
+### Scanning and writeback in 0.4.13
 
+- Pause to retry unrecognized photos in bulk. Photos with an empty result use a sharper preview. Usable results are written back automatically.
+- The worker interleaves outstanding readbacks with normal writes after a restart and revisits older GPS photos without cached addresses.
 - Photos metadata read timeouts move those photos to the back of the queue and delay their retry while readable photos proceed.
 - Single-photo and batch recognition automatically queue usable results. On startup, this version queues existing eligible results that were never queued.
 - Captions can describe where subjects are in the frame and list clothing and equipment detected near people.
@@ -91,7 +95,7 @@ Open `build/Photo Atlas 0.4.12.app` and grant Photos and automation access when 
 
 ### Background operation and current limits
 
-The scan and supervisor processes declare a user-initiated activity and prevent idle system sleep while scanning. The supervisor restarts an unresponsive worker; interrupted recognition and indexing tasks are retried, while uncertain photo writes are verified first. After a computer restart, open the app to resume the queue. Recognition, location lookup, and writeback advance independently. Preview timeouts are retried, and untried photos take precedence at the same priority. The watchdog uses a monotonic clock that includes system sleep, so it can check for a stale worker when the Mac is running again. Extended operation with the display off still requires further validation.
+The scan and supervisor processes declare a user-initiated activity and prevent idle system sleep while scanning. The supervisor restarts an unresponsive worker; it retries interrupted recognition and indexing tasks and checks uncertain writes one at a time between normal writes. After a computer restart, open the app to resume the queue. Recognition, location lookup, and writeback advance independently. Preview timeouts are retried, and untried photos take precedence at the same priority. The watchdog uses a monotonic clock that includes system sleep, so it can check for a stale worker when the Mac is running again. Extended operation with the display off still requires further validation.
 
 ### Data and usage
 

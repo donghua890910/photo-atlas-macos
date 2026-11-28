@@ -1,15 +1,30 @@
 # 更新记录 / Changelog
 
-## 未发布 / Unreleased
+## v0.4.13 · 2026-11-28
 
-- 扫描页的「重试未识别照片」现在会用更清晰的预览重新识别没有可用结果的照片。新识别出的说明和关键词会自动排队写回。
-- Retry photos that had no usable recognition result with a sharper preview. Newly recovered descriptions and keywords are queued to write back automatically.
+### 中文
 
+- 暂停后可在智能扫描页批量重试未识别照片。已有空结果的照片用 2048 像素预览重试，恢复出的说明和关键词自动写回。
 - 后台恢复时把待核验写入分散到正常写回之间处理。超时的核验继续保留状态，其他照片可以先写回。
-- Interleave interrupted-write readbacks with normal writes after a restart. Timed-out readbacks keep their verification status while other photos proceed.
-
 - 启动后台时自动复查有 GPS、此前至少 24 小时未查到本地地址的照片。匹配后可补写城市和地区。
+
+### 验证与兼容性
+
+- 模拟队列有一笔新写回、两笔旧核验，其中一笔旧核验超时。修复前两笔旧核验先执行，修复后新照片先完成写回。
+- 回归测试验证清晰预览重试、有效结果自动写回、低置信结果留在本地记录，以及城市和地区的本地缓存补查。实际识别恢复率、扫描吞吐和 CPU、内存占用仍待实图库实测。
+- 维持 macOS 13 或更新版本，安装包面向 Apple 芯片，可沿用现有队列和数据库。临时签名可能需要重新授权。地点关键词取决于 Photos 本地地址缓存。
+
+### English
+
+- Pause Smart Scan to retry unrecognized photos in bulk. Photos with an empty result use a 2048-pixel preview. Recovered captions and keywords are written back automatically.
+- Interleave interrupted-write readbacks with normal writes after a restart. Timed-out readbacks keep their verification status while other photos proceed.
 - When the worker starts, retry local place lookups for photos that had GPS coordinates but no cached address at least 24 hours ago. Recovered city and region names can be written back.
+
+### Validation and compatibility
+
+- In a simulated queue with one new write and two interrupted writes, one interrupted write timed out during verification. Before the change both readbacks ran first. After the change the new photo was written and verified first.
+- Regression tests cover the sharper preview path, automatic writeback of recovered results, local retention of empty results, and retries of cached GPS lookups. Live recognition recovery, throughput, CPU usage, and memory usage still need measurement.
+- Requires macOS 13 or later. The installer targets Apple silicon and supports existing queues and databases. Ad hoc signing may require granting access again. Place keywords depend on addresses cached by Photos.
 
 ## v0.4.12 · 2026-11-25
 
