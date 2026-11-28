@@ -56,6 +56,23 @@ final class VisionRecognitionTests: XCTestCase {
         XCTAssertFalse(result.keywords.contains("构筑物"))
     }
 
+    func testCommonObjectsUseSpecificChineseDescriptionsAndKeywords() {
+        let dining = VisionRecognition.makeResult(
+            labels: [("tableware", 1), ("table", 0.90), ("bowl", 0.80), ("cup", 0.70), ("bottle", 0.16)],
+            lines: []
+        )
+        XCTAssertEqual(dining.category, "桌子")
+        XCTAssertEqual(dining.description, "画面中可见桌子、碗、杯子。")
+        XCTAssertEqual(dining.keywords, ["桌子", "碗", "杯子", "餐具"])
+
+        let cottage = VisionRecognition.makeResult(
+            labels: [("landscape", 0.92), ("fence", 0.90), ("house", 0.82), ("window", 0.70), ("door", 0.65)],
+            lines: []
+        )
+        XCTAssertEqual(cottage.description, "画面中可见围栏、房屋、窗户、门。")
+        XCTAssertEqual(cottage.keywords, ["围栏", "房屋", "窗户", "门", "风景"])
+    }
+
     func testDocumentTextIsSearchableAndFlaggedWithoutAnExternalModel() async throws {
         let image = NSImage(size: NSSize(width: 1200, height: 800), flipped: false) { canvas in
             NSColor.white.setFill()

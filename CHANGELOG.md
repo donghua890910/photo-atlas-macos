@@ -1,5 +1,10 @@
 # 更新记录 / Changelog
 
+## 未发布 / Unreleased
+
+- 扩充常见物体的中文说明和搜索关键词，例如桌子、窗户、围栏、牛仔裤和常见水果。使用现有 Vision 识别结果。
+- Use existing Vision results to describe and tag more everyday objects in Chinese, including tables, windows, fences, jeans, and common fruit.
+
 ## v0.4.13 · 2026-11-28
 
 ### 中文
