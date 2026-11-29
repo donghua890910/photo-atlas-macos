@@ -367,6 +367,7 @@ public final class Store {
                 );
                 CREATE INDEX IF NOT EXISTS automatic_location_pending ON automatic_location_writes(completed);
                 CREATE INDEX IF NOT EXISTS location_candidates_status ON location_candidates(status);
+                CREATE INDEX IF NOT EXISTS people_operations_by_asset ON people_operations(asset_id);
                 CREATE INDEX IF NOT EXISTS results_pending_write ON results(asset_id) WHERE write_state='pending';
                 CREATE INDEX IF NOT EXISTS tasks_ai_pending_retry ON tasks(next_attempt)
                     WHERE kind='ai' AND state='pending' AND next_attempt>0;

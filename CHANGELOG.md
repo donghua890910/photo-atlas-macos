@@ -2,6 +2,9 @@
 
 ## 未发布 / Unreleased
 
+- 为照片写回历史增加索引，缩短大图库中地点待写队列检查和扫描进度查询的耗时。
+- Index photo write history to speed up location queue checks and scan progress queries in large libraries.
+
 - 扩充常见物体的中文说明和搜索关键词，例如桌子、窗户、围栏、牛仔裤和常见水果。使用现有 Vision 识别结果。
 - Use existing Vision results to describe and tag more everyday objects in Chinese, including tables, windows, fences, jeans, and common fruit.
 
