@@ -11,9 +11,11 @@ public enum LocalPreview {
     public static func requiredJPEG(id: String, size: Int) async throws -> Data {
         guard (1...2048).contains(size) else { throw StoreError.invalidInput }
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        guard status == .authorized || status == .limited,
-              let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else {
+        guard status == .authorized || status == .limited else {
             throw PreviewFailure.assetUnavailable
+        }
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else {
+            throw PreviewFailure.assetNotFound
         }
         let request = PreviewRequest()
         return try await withTaskCancellationHandler {

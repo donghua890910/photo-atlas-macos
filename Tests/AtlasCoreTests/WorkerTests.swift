@@ -46,4 +46,23 @@ final class WorkerTests: XCTestCase {
         XCTAssertEqual(try store.outstanding(kind: .ai), 0)
     }
 
+    func testPhotosMissingFromAccessibleLibraryWaitForExplicitRetry() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("atlas.sqlite")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = try Store(url: url)
+        try store.enqueue(assetID: "removed-or-excluded", kind: .ai, priority: 1)
+        let engine = try ProcessingEngine(url: url, preview: { _ in throw PreviewFailure.assetNotFound }, analyze: { _ in
+            XCTFail("There is no preview to analyze")
+            throw StoreError.invalidInput
+        }, clock: { 100 })
+
+        let outcome = await engine.runOne()
+        XCTAssertEqual(outcome, .skipped)
+        XCTAssertEqual(try store.outstanding(kind: .ai), 0)
+        XCTAssertNil(try store.result(assetID: "removed-or-excluded"))
+        XCTAssertEqual(try store.scanProgress().skipped, 1)
+        XCTAssertEqual(try store.retryUnrecognizedPhotos(), 1)
+        XCTAssertEqual(try store.outstanding(kind: .ai), 1)
+    }
+
 }

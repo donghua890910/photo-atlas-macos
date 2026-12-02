@@ -1,6 +1,6 @@
 import Foundation
 
-public enum PreviewFailure: Error { case noLocalPreview, assetUnavailable }
+public enum PreviewFailure: Error { case noLocalPreview, assetUnavailable, assetNotFound }
 public enum WorkerStep: Equatable, Sendable { case idle, completed, skipped, deferred, busy, unavailable }
 
 public actor ProcessingEngine {
@@ -51,7 +51,7 @@ public actor ProcessingEngine {
                                        keywords: result.keywords, sensitive: result.sensitive, category: result.category,
                                        replacingEmpty: retrying)
             return .completed
-        } catch PreviewFailure.noLocalPreview {
+        } catch PreviewFailure.noLocalPreview, PreviewFailure.assetNotFound {
             do { try store.markNoLocalPreview(id: task.id, token: task.token, now: clock()); return .skipped }
             catch { return .deferred }
         } catch {
