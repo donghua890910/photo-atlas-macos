@@ -37,10 +37,11 @@ xcode-select --install
 Scripts/build-app.sh
 ```
 
-构建完成后打开 `build/Photo Atlas 0.4.13.app`，按系统提示授权照片访问与照片自动化。在「智能扫描」选择范围后启动，已有队列可点击「继续已有队列」。也可运行 `Scripts/package-dmg.sh` 制作安装镜像。
+构建完成后打开 `build/Photo Atlas 0.4.14.app`，按系统提示授权照片访问与照片自动化。在「智能扫描」选择范围后启动，已有队列可点击「继续已有队列」。也可运行 `Scripts/package-dmg.sh` 制作安装镜像。
 
-### 0.4.13 扫描与写回
+### 0.4.14 扫描与写回
 
+- 新增桌子、窗户、围栏等具体物体的中文说明与关键词。地点待写队列的查询使用照片历史索引。
 - 暂停后可批量重试未识别照片。已有空结果会用清晰预览重新识别，有效结果自动写回。
 - 后台恢复时交替处理待核验和正常写回；此前未匹配地址的 GPS 照片可补查本地缓存。
 - 读取 Photos 元数据超时的照片会移到队尾并延迟重试，让其余可读照片继续写回。
@@ -80,10 +81,11 @@ xcode-select --install
 Scripts/build-app.sh
 ```
 
-Open `build/Photo Atlas 0.4.13.app` and grant Photos and automation access when prompted. Choose a scan scope in the scan view, or resume an existing queue. Run `Scripts/package-dmg.sh` to create a disk image.
+Open `build/Photo Atlas 0.4.14.app` and grant Photos and automation access when prompted. Choose a scan scope in the scan view, or resume an existing queue. Run `Scripts/package-dmg.sh` to create a disk image.
 
-### Scanning and writeback in 0.4.13
+### Scanning and writeback in 0.4.14
 
+- Add Chinese descriptions and keywords for individual objects, including tables, windows, and fences. A photo history index speeds up location queue checks.
 - Pause to retry unrecognized photos in bulk. Photos with an empty result use a sharper preview. Usable results are written back automatically.
 - The worker interleaves outstanding readbacks with normal writes after a restart and revisits older GPS photos without cached addresses.
 - Photos metadata read timeouts move those photos to the back of the queue and delay their retry while readable photos proceed.

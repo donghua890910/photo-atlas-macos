@@ -1,12 +1,30 @@
 # 更新记录 / Changelog
 
-## 未发布 / Unreleased
+## v0.4.14 · 2026-12-02
 
+### 中文
+
+- 扩充 19 个常见物体的中文说明和搜索关键词，包括桌子、窗户、围栏、牛仔裤和常见水果。复用本机 Vision 已给出的标签。
 - 为照片写回历史增加索引，缩短大图库中地点待写队列检查和扫描进度查询的耗时。
+
+### 验证与兼容性
+
+- 在 36,000 张合成图库中，有一张排在队尾的照片可补写地点。完整扫描进度查询中位数从 505.0 毫秒降至 41.9 毫秒，首个可写地点查询从 472.0 毫秒降至 23.3 毫秒，两版返回的计数和候选相同。
+- 同一合成库各运行一次查询探针，含 1 次预热及 21 次计时查询。进程总 CPU 时间从 11.27 秒降至 1.01 秒，峰值常驻内存为 19.0 和 19.3 MiB。真实图库中应用的 CPU 和内存仍待实测。
+- 对照 3 张公开照片，分别补出桌子、围栏与窗户等房屋细节，以及梨和苹果。此次对照验证中文标注覆盖率，整库识别准确率、扫描与写回吞吐仍待实测。
+- 安装包适用于 Apple 芯片和 macOS 13 或更新版本。现有队列可以继续使用，照片访问和自动化可能需要重新授权。地点词仍依赖 Photos 本地地址缓存。
+
+### English
+
+- Use existing Vision results to describe and tag more everyday objects in Chinese, including tables, windows, fences, jeans, and common fruit.
 - Index photo write history to speed up location queue checks and scan progress queries in large libraries.
 
-- 扩充常见物体的中文说明和搜索关键词，例如桌子、窗户、围栏、牛仔裤和常见水果。使用现有 Vision 识别结果。
-- Use existing Vision results to describe and tag more everyday objects in Chinese, including tables, windows, fences, jeans, and common fruit.
+### Validation and compatibility
+
+- In a synthetic 36,000-photo library with one eligible photo at the end of the location queue, median scan-progress query time went from 505.0 ms to 41.9 ms. The median time to find the first eligible photo went from 472.0 ms to 23.3 ms. Counts and the selected photo matched.
+- In one run per build on that fixture, with one warmup and 21 timed queries, total CPU time for the query probe fell from 11.27 seconds to 1.01 seconds. Peak resident memory was 19.0 and 19.3 MiB, respectively. Live app resource use has yet to be measured.
+- Three public photos confirmed additional Chinese labels for a table, cottage features, and apples and pears. Library-wide recognition accuracy and live scan and writeback throughput have yet to be measured.
+- The installer targets Apple silicon and macOS 13 or later. Existing queues carry over. macOS may request Photos and Automation permissions again. Place names depend on the local Photos address cache.
 
 ## v0.4.13 · 2026-11-28
 

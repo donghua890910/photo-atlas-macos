@@ -2,8 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-bundle="${1:-$PWD/build/Photo Atlas 0.4.13.app}"
-output="${2:-$PWD/build/Photo Atlas 0.4.13.dmg}"
+bundle="${1:-$PWD/build/Photo Atlas 0.4.14.app}"
+output="${2:-$PWD/build/Photo Atlas 0.4.14.dmg}"
 [[ "$bundle" = /* ]] || bundle="$PWD/$bundle"
 [[ "$output" = /* ]] || output="$PWD/$output"
 if [[ -e "$output" || -L "$output" ]]; then
