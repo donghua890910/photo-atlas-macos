@@ -62,7 +62,7 @@ public struct DashboardStats: Sendable {
     public let needsVerification: Int
 }
 
-public struct ScanProgress: Sendable {
+public struct ScanProgress: Equatable, Sendable {
     public let enabled: Bool
     public let pending: Int
     public let running: Int

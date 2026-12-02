@@ -45,24 +45,33 @@ import Photos
     func refresh() {
         do {
             let store = try Store(url: database)
-            progress = try store.scanProgress()
+            let current = try store.scanProgress()
             let directory = database.deletingLastPathComponent()
             let worker = WorkerLease.isHeld(directory: directory)
             let supervisor = WorkerLease.isHeld(directory: directory, name: WorkerSupervisor.leaseName)
-            workerRunning = worker || supervisor
-            recovering = supervisor && !worker && progress?.enabled == true
+            let isRunning = worker || supervisor
+            let isRecovering = supervisor && !worker && current.enabled
             let modified = try? FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent("worker-heartbeat").path)[.modificationDate] as? Date
-            waitingForOperation = supervisor && worker && progress?.enabled == true && (modified.map { Date().timeIntervalSince($0) > 300 } ?? false)
-            if let progress, progress.enabled && workerRunning {
-                let key = "\(progress.done):\(progress.indexed):\(progress.verifiedWrites):\(progress.pendingLocationWrites)"
-                if key != lastProgressKey { lastProgressKey = key; lastProgressTime = Date() }
-                noRecentProgress = Date().timeIntervalSince(lastProgressTime) > 600
+            let now = Date()
+            let isWaiting = supervisor && worker && current.enabled && (modified.map { now.timeIntervalSince($0) > 300 } ?? false)
+            let isScanning = current.enabled && isRunning
+            if isScanning {
+                let key = "\(current.done):\(current.indexed):\(current.verifiedWrites):\(current.pendingLocationWrites)"
+                if key != lastProgressKey { lastProgressKey = key; lastProgressTime = now }
             } else {
                 lastProgressKey = nil
-                lastProgressTime = Date()
-                noRecentProgress = false
+                lastProgressTime = now
             }
-        } catch { message = "无法读取任务记录，请检查可用磁盘空间。" }
+            let isStalled = isScanning && now.timeIntervalSince(lastProgressTime) > 600
+            if progress != current { progress = current }
+            if workerRunning != isRunning { workerRunning = isRunning }
+            if recovering != isRecovering { recovering = isRecovering }
+            if waitingForOperation != isWaiting { waitingForOperation = isWaiting }
+            if noRecentProgress != isStalled { noRecentProgress = isStalled }
+        } catch {
+            let readError = "无法读取任务记录，请检查可用磁盘空间。"
+            if message != readError { message = readError }
+        }
     }
 
     func monitor() async {

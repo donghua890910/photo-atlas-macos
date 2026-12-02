@@ -2,6 +2,9 @@
 
 ## 未发布 / Unreleased
 
+- 扫描进度和后台状态有变化时才刷新界面，减少暂停和等待期间的重复绘制。
+- Refresh scan views when progress or worker state changes, reducing redundant updates while paused or waiting.
+
 - 照片已移除或不在当前可访问的图库范围内时，结束自动识别重试。恢复访问后可从扫描页重新排队。iCloud 取图失败仍会自动重试。
 - Stop automatic recognition retries when a photo is missing from the accessible library. It can be queued again from Smart Scan after access is restored. Transient iCloud preview failures still retry automatically.
 
