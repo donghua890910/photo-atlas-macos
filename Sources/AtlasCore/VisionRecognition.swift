@@ -176,21 +176,21 @@ public enum VisionRecognition {
             .compactMap { translations[$0.0] }
             .filter { seenDetails.insert($0).inserted }.prefix(3) : []
         let prioritized = specific + accepted.filter { !isSpecific($0) }
+        let subjectNames = kinds.map(\.rawValue) + Array(localDetails)
         var seen = Set<String>()
-        let names = kinds.map(\.rawValue) + Array(localDetails) + prioritized.prefix(12).map {
-            translations[$0.0] ?? $0.0.replacingOccurrences(of: "_", with: " ")
+        var keywords = subjectNames.filter { seen.insert($0).inserted }
+        for (identifier, _) in prioritized {
+            if keywords.count == 10 { break }
+            let name = translations[identifier] ?? identifier.replacingOccurrences(of: "_", with: " ")
+            if seen.insert(name).inserted { keywords.append(name) }
         }
-        var keywords = Array(names.filter { seen.insert($0).inserted }.prefix(10))
-        seen = Set(keywords)
         let description: String
         let category: String
         if let primary = keywords.first {
             category = primary
-            let detectedNames = Set(kinds.map(\.rawValue))
-            var presented = Set(localDetails)
-            var details = specific.compactMap { translations[$0.0] }.filter {
-                !detectedNames.contains($0) && presented.insert($0).inserted
-            }
+            let describedSubjects = Set(subjectNames)
+            let specificNames = Set(specific.compactMap { translations[$0.0] })
+            var details = keywords.filter { specificNames.contains($0) && !describedSubjects.contains($0) }
             if details.isEmpty && kinds.isEmpty { details = Array(keywords.prefix(3)) }
             let subjectSentences = kinds.map { kind -> String in
                 let matches = subjects.filter { $0.kind == kind }
@@ -203,7 +203,7 @@ public enum VisionRecognition {
             }
             let subjectDetail = localDetails.isEmpty ? "" : "人物所在区域可见" + localDetails.joined(separator: "、") + "。"
             let prefix = subjectSentences.isEmpty ? "画面中可见" : "还可见"
-            let other = details.isEmpty ? "" : prefix + details.prefix(5).joined(separator: "、") + "。"
+            let other = details.isEmpty ? "" : prefix + details.joined(separator: "、") + "。"
             description = subjectSentences.joined() + subjectDetail + other
         } else if !lines.isEmpty {
             category = "含文字"

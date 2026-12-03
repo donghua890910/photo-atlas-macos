@@ -73,6 +73,22 @@ final class VisionRecognitionTests: XCTestCase {
         XCTAssertEqual(cottage.keywords, ["围栏", "房屋", "窗户", "门", "风景"])
     }
 
+    func testDistinctObjectsKeepTheirWritebackKeywordsAndDescription() {
+        let result = VisionRecognition.makeResult(
+            labels: [("cat", 0.99), ("adult_cat", 0.98), ("kitten", 0.97), ("glasses", 0.96),
+                     ("eyeglasses", 0.95), ("house_single", 0.94), ("house", 0.93),
+                     ("car", 0.92), ("automobile", 0.91), ("fence", 0.90), ("window", 0.89),
+                     ("door", 0.88), ("tree", 0.87), ("grass", 0.86), ("sky", 0.85),
+                     ("bottle", 0.16)],
+            lines: ["Sample sign"],
+            subjects: [.init(kind: .cat, centerX: 0.45)]
+        )
+
+        XCTAssertEqual(result.keywords, ["猫", "眼镜", "房屋", "汽车", "围栏", "窗户", "门", "树", "草地", "天空", "Sample sign"])
+        XCTAssertEqual(result.description,
+                       "画面中央可见 1 只猫。还可见眼镜、房屋、汽车、围栏、窗户、门、树、草地、天空。\n照片文字：\nSample sign")
+    }
+
     func testDocumentTextIsSearchableAndFlaggedWithoutAnExternalModel() async throws {
         let image = NSImage(size: NSSize(width: 1200, height: 800), flipped: false) { canvas in
             NSColor.white.setFill()
