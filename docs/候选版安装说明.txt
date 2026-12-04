@@ -1,4 +1,4 @@
-Photo Atlas 0.4.14
+Photo Atlas 0.4.15
 
 1. 如果旧版正在扫描，先暂停并等待当前任务保存，再退出旧版。
 2. 将 Photo Atlas 拖到 Applications，打开并按系统提示授权照片访问和自动化。
@@ -8,7 +8,7 @@ Photo Atlas 0.4.14
 
 安装包面向 Apple Silicon，要求 macOS 13 或更新版本，使用临时签名。
 
-Photo Atlas 0.4.14
+Photo Atlas 0.4.15
 
 1. If an older version is scanning, pause it and wait for the current work to save before quitting it.
 2. Drag Photo Atlas to Applications, open it, and allow Photos access and automation when prompted.

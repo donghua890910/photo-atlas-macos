@@ -2,11 +2,33 @@
 
 ## 未发布 / Unreleased
 
-- 扫描进度和后台状态有变化时才刷新界面，减少暂停和等待期间的重复绘制。
-- Refresh scan views when progress or worker state changes, reducing redundant updates while paused or waiting.
+## v0.4.15 · 2026-12-04
 
-- 照片已移除或不在当前可访问的图库范围内时，结束自动识别重试。恢复访问后可从扫描页重新排队。iCloud 取图失败仍会自动重试。
-- Stop automatic recognition retries when a photo is missing from the accessible library. It can be queued again from Smart Scan after access is restored. Transient iCloud preview failures still retry automatically.
+### 中文
+
+- 同义词合并后最多保留 10 个不同的画面关键词，并在说明里保留其中具体的物体和场景。OCR 文字仍可搜索。有可用的识别结果会自动排队写回。
+- 照片从当前可访问的图库中找不到时，停止反复尝试。恢复访问后可从智能扫描重新排队。iCloud 等暂时取图失败仍会重试。
+- 扫描进度或后台状态发生变化时才通知界面，减少等待和暂停时的重复更新。
+
+### 验证与兼容性
+
+- 回归样例的画面关键词从 7 个增至 10 个，补出树、草地和天空。3 张公开实拍样片里，房屋说明补出可见的门，另外两张结果一致。这组样片用来核查细节，整库准确率仍待实测。
+- 同一台 Mac 上交替测试两版识别进程，每版 3 张公开照片各测 5 次。每张识别中位耗时均为 0.18 秒，CPU 时间中位数均为 0.17 秒，峰值常驻内存为 78.33 和 78.59 MiB。进程数据包括启动、图片解码和识别。全库扫描、写回吞吐和应用整体资源用量仍待实测。
+- 用实际扫描控制器在同一隔离图库中读取 12 次未变化的队列，界面状态通知从 60 次降为 0 次。加入任务后，新版仍会更新待识别数。
+- 适用于 Apple 芯片和 macOS 13 或更新版本。安装包使用临时签名，可继续现有队列，macOS 可能要求重新授权照片访问和自动化。GPS 城市和地区仍依据 Photos 本地地址缓存。
+
+### English
+
+- Merge synonyms before selecting up to 10 distinct image keywords. Captions include the specific objects and scenes from that selection. OCR text remains searchable, and usable results are queued for automatic writeback.
+- Stop retrying photos missing from the accessible library. Use Smart Scan to queue them again after restoring access. Temporary failures, such as iCloud preview timeouts, still retry.
+- Update the scan interface when progress or worker state changes, reducing repeated updates while paused or waiting.
+
+### Validation and compatibility
+
+- A regression case went from 7 to 10 image keywords and recovered tree, grass, and sky. In three public photos, the new cottage caption included its visible door. The other two results matched. Library-wide accuracy remains to be measured.
+- On one Mac, alternating builds, each build ran five timed passes on each of three public photos. Median per-photo wall time was 0.18 seconds and median CPU time was 0.17 seconds in both builds. Peak resident memory was 78.33 MiB before and 78.59 MiB after. This covers process launch, image decoding, and recognition. Full-library throughput and overall resource use remain to be measured.
+- In the same isolated library and over 12 unchanged reads, scan status notifications fell from 60 to zero. Adding a scan task still updated the pending count.
+- The ad hoc signed disk image targets Apple silicon and macOS 13 or later. Existing scan queues carry over. macOS may ask for Photos and Automation permissions again. City and region keywords depend on the local Photos address cache.
 
 ## v0.4.14 · 2026-12-02
 
